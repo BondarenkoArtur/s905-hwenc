@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 440" width="820" height="440">
+<title>Quality against bitrate: Hearthstone 720p30 (static UI and text)</title>
+<style>svg{--bg:#ffffff;--fg:#1d1f21;--mu:#5a5f66;--gr:#e1e4e8;--ax:#8a9097;--c0:#0b5cad;--c1:#c45200;--c2:#2e7d32;--c3:#c62828;--c4:#6a3fa0;--c5:#795548;--c6:#c2185b;}@media (prefers-color-scheme:dark){svg{--bg:#1f2226;--fg:#e3e5e8;--mu:#a0a6ad;--gr:#33383e;--ax:#6b727a;--c0:#6cb6ff;--c1:#ffa657;--c2:#7ee787;--c3:#ff7b72;--c4:#d2a8ff;--c5:#d0a77f;--c6:#ff80bf;}}.bg{fill:var(--bg)}text{fill:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px}.mu{fill:var(--mu);font-size:12px}.ti{font-size:15px;font-weight:600}.gr{stroke:var(--gr);stroke-width:1}.ax{stroke:var(--ax);stroke-width:1}.ref{stroke:var(--mu);stroke-width:1;stroke-dasharray:5 4}.l0{stroke:var(--c0);fill:none}.f0{fill:var(--c0)}.b0{fill:var(--c0);fill-opacity:.25}.l1{stroke:var(--c1);fill:none}.f1{fill:var(--c1)}.b1{fill:var(--c1);fill-opacity:.25}.l2{stroke:var(--c2);fill:none}.f2{fill:var(--c2)}.b2{fill:var(--c2);fill-opacity:.25}.l3{stroke:var(--c3);fill:none}.f3{fill:var(--c3)}.b3{fill:var(--c3);fill-opacity:.25}.l4{stroke:var(--c4);fill:none}.f4{fill:var(--c4)}.b4{fill:var(--c4);fill-opacity:.25}.l5{stroke:var(--c5);fill:none}.f5{fill:var(--c5)}.b5{fill:var(--c5);fill-opacity:.25}.l6{stroke:var(--c6);fill:none}.f6{fill:var(--c6)}.b6{fill:var(--c6);fill-opacity:.25}.mk{stroke:var(--bg);stroke-width:1}</style>
+<rect class="bg" width="820" height="440" rx="6"/>
+<path class="gr" d="M62 342.2H532"/>
+<path class="gr" d="M62 266.7H532"/>
+<path class="gr" d="M62 191.1H532"/>
+<path class="gr" d="M62 115.6H532"/>
+<path class="gr" d="M62 40H532"/>
+<path class="gr" d="M116.5 40V380"/>
+<path class="gr" d="M234.7 40V380"/>
+<path class="gr" d="M303.9 40V380"/>
+<path class="gr" d="M391 40V380"/>
+<path class="gr" d="M448.3 40V380"/>
+<path class="gr" d="M509.2 40V380"/>
+<path class="ax" d="M62 380H532"/>
+<path class="ax" d="M62 40V380"/>
+<text x="56" y="346.2" class="mu" text-anchor="end">60</text>
+<text x="56" y="270.7" class="mu" text-anchor="end">70</text>
+<text x="56" y="195.1" class="mu" text-anchor="end">80</text>
+<text x="56" y="119.6" class="mu" text-anchor="end">90</text>
+<text x="56" y="44" class="mu" text-anchor="end">100</text>
+<text x="116.5" y="396" class="mu" text-anchor="middle">1</text>
+<text x="234.7" y="396" class="mu" text-anchor="middle">2</text>
+<text x="303.9" y="396" class="mu" text-anchor="middle">3</text>
+<text x="391" y="396" class="mu" text-anchor="middle">5</text>
+<text x="448.3" y="396" class="mu" text-anchor="middle">7</text>
+<text x="509.2" y="396" class="mu" text-anchor="middle">10</text>
+<text x="297" y="414" class="mu" text-anchor="middle">actual video bitrate, Mbit/s (log scale)</text>
+<text x="18" y="210" class="mu" text-anchor="middle" transform="rotate(-90 18 210)">VMAF v0.6.1, mean</text>
+<path class="ref" d="M62 115.6H532"/>
+<text x="66" y="111.6" class="mu">VMAF 90</text>
+<text x="12" y="24" class="ti">Hearthstone 720p30 (static UI and text)</text>
+<path class="l0" stroke-width="3" stroke-linejoin="round" d="M255.3 93.9L283.1 70L290.7 68.3L295.2 67.9L299.2 67.7L303 67.6"/>
+<path class="mk f0" d="M250.8 93.9a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M278.6 70a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M286.2 68.3a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M290.7 67.9a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M294.7 67.7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M298.5 67.6a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0"/>
+<path class="l1" stroke-width="1.6" stroke-linejoin="round" d="M253.8 364.1L143.3 261.5L100.1 178.9L127.1 126.5L179.6 96.2L246 76.6L302.5 67.1"/>
+<path class="mk f1" d="M249.8 360.1h8v8h-8ZM139.3 257.5h8v8h-8ZM96.1 174.9h8v8h-8ZM123.1 122.5h8v8h-8ZM175.6 92.2h8v8h-8ZM242 72.6h8v8h-8ZM298.5 63.1h8v8h-8Z"/>
+<text x="260.8" y="380.1" class="mu">QP 42</text>
+<text x="309.5" y="58.1" class="mu">QP 18</text>
+<path class="l2" stroke-width="1.2" stroke-linejoin="round" d="M188.5 122.7L275.5 86.5L376 67.3L424.7 63.1L493.7 59.3"/>
+<path class="mk f2" d="M188.5 117.9L192.9 125.9L184.1 125.9ZM275.5 81.7L279.9 89.7L271.1 89.7ZM376 62.5L380.4 70.5L371.6 70.5ZM424.7 58.3L429.1 66.3L420.3 66.3ZM493.7 54.5L498.1 62.5L489.3 62.5Z"/>
+<path class="l3" stroke-width="1.2" stroke-linejoin="round" d="M187.8 110.4L274.9 83L375.7 66.4L424.7 62.7L493.9 59.5"/>
+<path class="mk f3" d="M187.8 115.2L192.2 107.2L183.4 107.2ZM274.9 87.8L279.3 79.8L270.5 79.8ZM375.7 71.2L380.1 63.2L371.3 63.2ZM424.7 67.5L429.1 59.5L420.3 59.5ZM493.9 64.3L498.3 56.3L489.5 56.3Z"/>
+<path class="l4" stroke-width="1.2" stroke-linejoin="round" d="M185.1 86.5L272.2 69.3L372.7 61.8L422 60.2L490.7 58.5"/>
+<path class="mk f4" d="M185.1 80.9L189.5 86.5L185.1 92.1L180.7 86.5ZM272.2 63.7L276.6 69.3L272.2 74.9L267.8 69.3ZM372.7 56.2L377.1 61.8L372.7 67.4L368.3 61.8ZM422 54.6L426.4 60.2L422 65.8L417.6 60.2ZM490.7 52.9L495.1 58.5L490.7 64.1L486.3 58.5Z"/>
+<path class="l5" stroke-width="1.2" stroke-linejoin="round" d="M272.4 63.1L372.6 59.5L421.3 58.7"/>
+<path class="mk f5" d="M272.4 58.3L277 61.7L275.2 67.1L269.6 67.1L267.8 61.7ZM372.6 54.7L377.2 58.1L375.4 63.5L369.8 63.5L368 58.1ZM421.3 53.9L425.9 57.3L424.1 62.7L418.5 62.7L416.7 57.3Z"/>
+<path class="l0" stroke-width="3" stroke-linejoin="round" d="M552 56L574 56"/>
+<path class="mk f0" d="M559 56a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/>
+<text x="582" y="60">HW CBR</text>
+<path class="l1" stroke-width="1.6" stroke-linejoin="round" d="M552 75L574 75"/>
+<path class="mk f1" d="M559 71h8v8h-8Z"/>
+<text x="582" y="79">HW constant QP</text>
+<path class="l2" stroke-width="1.2" stroke-linejoin="round" d="M552 94L574 94"/>
+<path class="mk f2" d="M563 89.2L567.4 97.2L558.6 97.2Z"/>
+<text x="582" y="98">x264 ultrafast</text>
+<path class="l3" stroke-width="1.2" stroke-linejoin="round" d="M552 113L574 113"/>
+<path class="mk f3" d="M563 117.8L567.4 109.8L558.6 109.8Z"/>
+<text x="582" y="117">x264 superfast</text>
+<path class="l4" stroke-width="1.2" stroke-linejoin="round" d="M552 132L574 132"/>
+<path class="mk f4" d="M563 126.4L567.4 132L563 137.6L558.6 132Z"/>
+<text x="582" y="136">x264 veryfast</text>
+<path class="l5" stroke-width="1.2" stroke-linejoin="round" d="M552 151L574 151"/>
+<path class="mk f5" d="M563 146.2L567.6 149.6L565.8 155L560.2 155L558.4 149.6Z"/>
+<text x="582" y="155">x264 medium</text>
+</svg>

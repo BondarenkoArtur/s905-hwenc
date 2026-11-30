@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>s905-hwenc: hardware H.264 and JPEG encoding on Amlogic S905L (GXL) with a mainline kernel</title>
+<meta name="description" content="Out-of-tree Linux modules and tools for the Amlogic GXL HCODEC video encoder on a mainline kernel: H.264 Baseline, V4L2 for ffmpeg h264_v4l2m2m, JPEG/MJPEG, decoder fixes and AMRISC firmware tools.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="site"><a href="index.html">s905-hwenc</a></p>
+<nav aria-label="Site">
+<ul>
+<li><a href="index.html" aria-current="page">Overview</a></li>
+<li><a href="usage.html">Usage</a></li>
+<li><a href="https://github.com/BondarenkoArtur/s905-hwenc" target="_blank" rel="noopener noreferrer">Repository</a></li>
+</ul>
+</nav>
+</header>
+<main>
+<h1>Hardware H.264 and JPEG encoding on Amlogic S905L (GXL) with a mainline kernel</h1>
+
+<p>s905-hwenc is a set of out-of-tree Linux modules and small userspace tools, by Artur Bondarenko, that drive the
+video encoder block ("HCODEC") of Amlogic GXL chips on a mainline kernel. It contains:</p>
+<ul>
+<li><strong>H.264 encoder</strong>: <code>kmod/amvenc.ko</code> with its own device <code>/dev/amvenc_avc</code>, and
+the userspace encoder <code>tool/henc</code>.</li>
+<li><strong>V4L2 path for ffmpeg</strong>: <code>v4l2/amvenc_v4l2.ko</code>, a V4L2 mem2mem encoder node for ffmpeg's
+<code>-c:v h264_v4l2m2m</code>.</li>
+<li><strong>JPEG and MJPEG encoder</strong>: <code>jpeg/amvjpeg.ko</code> and <code>jpeg/hjpeg</code>, using the same
+block with a different Amlogic ucode.</li>
+<li><strong>Decoder fixes</strong>: <code>dec/</code>, the mainline <code>meson_vdec</code> staging decoder with fixes for
+running it next to the encoder: a NULL-pointer oops in its interrupt handler, a decoder stall after an aborted
+decode, a STREAMOFF deadlock in teardown, and locking for the registers both blocks share.</li>
+<li><strong>Firmware tools</strong>: <code>re/tools/</code>, a disassembler and assembler for the encoder's AMRISC
+microcode, and a tool that applies text patches to it.</li>
+</ul>
+
+<p class="note">Experimental. It was built and tested on one S905L TV-stick board running Armbian with Linux 6.12.114.
+Other GXL chips (S905X, S905W, S905D) use the same block but have not been tested.
+<strong>No Amlogic firmware is included.</strong> A script downloads it from its public source and checks its sha256
+(see <a href="#firmware">Firmware</a>).</p>
+
+<nav aria-label="Contents">
+<ul class="toc">
+<li><a href="#works">What works</a></li>
+<li><a href="#does-not-work">What does not work</a></li>
+<li><a href="#results">Key results</a></li>
+<li><a href="#quick-start">Quick start</a></li>
+<li><a href="#firmware">Firmware</a></li>
+<li><a href="#limits">Limits and not tested</a></li>
+<li><a href="#licence">Licence</a></li>
+<li><a href="#docs">Documentation</a></li>
+<li><a href="#related">Related and upstream projects</a></li>
+<li><a href="usage.html">Usage (full commands)</a></li>
+</ul>
+</nav>
+
+<h2 id="works">What works</h2>
+<ul>
+<li>NV12 in, H.264 <strong>Baseline (CAVLC)</strong> out, as an Annex-B stream that ffmpeg decodes cleanly. Up to
+1920x1088.</li>
+<li>Constant QP, or a frame-level CBR rate control with a 1-second VBV (<code>henc -b</code>).</li>
+<li>Optional SPS rewrite on the host (<code>henc -X</code>): Constrained Baseline flags, level 4.2 when needed, and a VUI
+with frame timing, so <code>-c copy</code> into MP4 or FLV gets correct timestamps.</li>
+<li>Multi-slice pictures (<code>henc -y ROWS</code>).</li>
+<li>Packed RGB input (<code>henc -f rgb24</code> or <code>-f rgba</code>), converted by the hardware with BT.601,
+limited range. This saves CPU only when the source is RGB already.</li>
+<li>ffmpeg <code>-c:v h264_v4l2m2m</code> through <code>v4l2/amvenc_v4l2.ko</code>, with the same rate control, quality
+and speed as <code>henc</code>.</li>
+<li>JPEG stills and MJPEG streams: libjpeg's quality and size at about 10x libjpeg-turbo's speed per 1080p frame at
+<code>clock_level=6</code> (667 MHz, 4.95 ms against 49.16 ms), or about 3.8x at the 250 MHz vendor default
+(12.87 ms).</li>
+<li>Encoder timeouts recover inside the stream and log the firmware's wait point and the bitstream buffer use.</li>
+<li>Live streaming at 720p30: a 60-minute 720p30 CBR 6 Mbit/s stream to an RTMP server delivered all 108,000 frames.</li>
+<li>Hardware decode to hardware encode in one ffmpeg process, with the patched decoder from <code>dec/</code>.</li>
+<li>Patched encoder firmware: the module loads a patched ucode under its own file name, and the stock file stays the
+default.</li>
+</ul>
+
+<h2 id="does-not-work">What does not work</h2>
+<ul>
+<li><strong>No CABAC, Main or High profile.</strong> The GXL HCODEC has no working CABAC engine: the G12A CABAC ucode
+writes CABAC headers around CAVLC data and hangs on P frames (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/CABAC-TEST.md" target="_blank" rel="noopener noreferrer">CABAC-TEST.md</a>).</li>
+<li>No B-frames, no interlaced coding, no multiple reference frames, no 8x8 transform.</li>
+<li>No HEVC encoder: the Wave420L HEVC encoder exists on GXM (S912), GXLX, G12A/G12B and SM1, not on GXL. No VP8 or VP9
+encoder either (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/PROFILES.md" target="_blank" rel="noopener noreferrer">PROFILES.md</a>).</li>
+<li><strong>Fast-motion 1080p is just short of real time</strong>: 27-30 fps inside the encoder, 27.0 fps on average
+over a 31-minute <code>henc</code> run and 25.8 fps over 60 minutes through ffmpeg. It also has a bitrate floor of
+about 10 Mbit/s. Static 1080p content runs at about 50 fps. <strong>720p30 is the setting for live
+streaming.</strong></li>
+<li>No newer public firmware moves the bitrate floor: every public GXL-capable encoder ucode gives the same bitrate,
+quality and speed (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/FIRMWARE2.md" target="_blank" rel="noopener noreferrer">FIRMWARE2.md</a>).</li>
+<li>One process at a time, and one HCODEC module at a time. H.264 and JPEG cannot run at the same time.</li>
+</ul>
+
+<h2 id="results">Key results</h2>
+<p>All numbers were measured on the S905L board. Test material is the Xiph "Twitch" game clips: CS:GO (fast motion)
+and Hearthstone (mostly static UI). VMAF v0.6.1 was computed on another machine against the decoded source.</p>
+
+<h3>Hardware encoder and x264 on the same board</h3>
+<div class="table"><table>
+<thead><tr><th></th><th>hardware encoder</th><th>x264 on the same board</th></tr></thead>
+<tbody>
+<tr><td>CPU</td><td>about 0.4 of one core</td><td>2-3.3 of the 4 cores</td></tr>
+<tr><td>720p30, fast game footage</td><td>65 fps (up to 108 fps on easier content)</td><td>ultrafast about 45 fps on about 2 cores</td></tr>
+<tr><td>1080p</td><td>about 50 fps on static UI, 27-30 fps on fast game footage</td><td>ultrafast 23-29 fps on all 4 cores, never 30</td></tr>
+<tr><td>bitrate for equal VMAF, fast motion</td><td colspan="2">1.8x ultrafast, 2.5x veryfast, 3.1x medium at 1080p; 1.3-1.6x ultrafast at 720p</td></tr>
+<tr><td>1080p fast-motion bitrate floor</td><td colspan="2">about 10 Mbit/s, whatever QP or target</td></tr>
+<tr><td>static UI/text, constant QP, VMAF 90</td><td colspan="2">0.7x ultrafast, 0.86x superfast, 1.3x veryfast</td></tr>
+</tbody>
+</table></div>
+<p>At 720p30 and 6000 kbit/s the hardware held its target (6151 kbit/s, VMAF 84.5) with 2x speed headroom.
+Details: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>.</p>
+<p>Quality against bitrate for each clip, 600 frames each. Every point is one measured encode, and the points of one
+encoder are joined in run order.</p>
+<figure>
+<img src="charts/rd_csgo_1080.svg" width="820" height="440" alt="Line chart of VMAF against bitrate on a log scale for CS:GO 1080p30. The x264 presets reach VMAF 79 to 92 at 6 Mbit/s. The hardware curves before tuning start near 10 Mbit/s at VMAF 68 to 74, and constant QP needs 14.6 Mbit/s for VMAF 90. The tuned hardware points lie to their left: 7.1 Mbit/s at VMAF 67 and 8.8 Mbit/s at VMAF 77 with constant QP. At a 6000 kbit/s CBR target with the QP cap at 40, the tuned setting sends 8060 kbit/s at VMAF 73.75, against 10261 kbit/s at VMAF 73.89 before tuning, about 21% fewer bits at the same quality; with the QP cap at 46 it sends 7203 kbit/s at VMAF 63.1.">
+<figcaption>CS:GO 1080p30, fast motion. The blue and orange hardware curves are the path before tuning. The pink
+points are the tuned setting from the next table, measured on the same 600-frame clip. The headline is the 6000 kbit/s
+CBR target with the QP cap at 40 for both settings: at the same quality the tuned setting sends about 21% fewer bits
+(10261 → 8060 kbit/s, VMAF 73.89 → 73.75), still 1.34x the 6000 target. With the QP cap at 46 it sends 7203 kbit/s,
+but at VMAF 63.1. The dashed pink line is the tuned setting at constant QP 38 and 42. Data:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/TUNING.md" target="_blank" rel="noopener noreferrer">TUNING.md</a>,
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/STICK-REPORT.md" target="_blank" rel="noopener noreferrer">re/STICK-REPORT.md</a>; plotted values: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/rd.csv" target="_blank" rel="noopener noreferrer">data/charts/rd.csv</a>.</figcaption>
+</figure>
+<figure>
+<img src="charts/rd_csgo_720.svg" width="820" height="440" alt="Line chart of VMAF against bitrate on a log scale for CS:GO 720p30. At about 6 Mbit/s x264 reaches VMAF 91 (ultrafast) to 99 (medium), and the hardware CBR run reaches VMAF 84.5 at 6151 kbit/s. The hardware constant-QP curve runs from 4.4 Mbit/s at VMAF 65 (QP 42) to 36 Mbit/s at VMAF 99.95 (QP 18).">
+<figcaption>CS:GO 720p30, fast motion. Here the hardware meets a 6000 kbit/s target. There is no tuned run at 720p:
+the tuning was measured on CS:GO 1080p only. Data: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>; plotted values:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/rd.csv" target="_blank" rel="noopener noreferrer">data/charts/rd.csv</a>.</figcaption>
+</figure>
+<figure>
+<img src="charts/rd_hs_1080.svg" width="820" height="440" alt="Line chart of VMAF against bitrate on a log scale for Hearthstone 1080p30. x264 reaches VMAF 89 to 96 at 2.5 Mbit/s and 95 to 97 at 6 Mbit/s. The hardware CBR runs give VMAF 85 at 2.8 Mbit/s and 96.5 at 5.2 Mbit/s. The hardware constant-QP curve has its lowest bitrate, 1.8 Mbit/s at VMAF 82.7, at QP 34; QP 38 and 42 use more bits at lower quality, VMAF 72.7 and 60.1.">
+<figcaption>Hearthstone 1080p30, mostly static UI and text. The hardware constant-QP curve turns back: at QP 38 and 42
+the bitrate rises again while quality falls. No tuned run on this clip. Data:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>; plotted values: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/rd.csv" target="_blank" rel="noopener noreferrer">data/charts/rd.csv</a>.</figcaption>
+</figure>
+<figure>
+<img src="charts/rd_hs_720.svg" width="820" height="440" alt="Line chart of VMAF against bitrate on a log scale for Hearthstone 720p30. x264 reaches VMAF 94 to 97 at 2.5 Mbit/s. The hardware CBR runs stay between 2.3 and 3.0 Mbit/s whatever the target, at VMAF 93 to 96. The hardware constant-QP curve has its lowest bitrate, 0.9 Mbit/s at VMAF 81.6, at QP 34.">
+<figcaption>Hearthstone 720p30. The hardware CBR runs stay under every target from 2500 to 16000 kbit/s because of the
+QP-18 floor. No tuned run on this clip. Data: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>; plotted values:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/rd.csv" target="_blank" rel="noopener noreferrer">data/charts/rd.csv</a>.</figcaption>
+</figure>
+
+<h3>Host-side tuning</h3>
+<p>Filling the CBR table in the vendor layout and raising one skip threshold and one motion-search early-stop
+threshold lowers the bitrate needed for the same quality on fast-motion 1080p by about 21%. Full 600-frame CS:GO 1080p
+clip (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/TUNING.md" target="_blank" rel="noopener noreferrer">TUNING.md</a>):</p>
+<div class="table"><table>
+<thead><tr><th>setting</th><th class="n">CBR 6000: actual kbit/s</th><th class="n">VMAF</th><th class="n">encoder fps</th><th class="n">kbit/s for VMAF 73.9 (constant QP)</th></tr></thead>
+<tbody>
+<tr><td>old table (baseline)</td><td class="n">10266</td><td class="n">73.87</td><td class="n">29.8</td><td class="n">10432</td></tr>
+<tr><td>vendor table (<code>-T 1</code>)</td><td class="n">7673</td><td class="n">57.88</td><td class="n">29.6</td><td class="n">9409</td></tr>
+<tr><td>vendor table + skip threshold</td><td class="n">7273</td><td class="n">61.88</td><td class="n">32.3</td><td class="n">8684</td></tr>
+<tr><td>vendor table + skip threshold + early-stop threshold</td><td class="n">7203</td><td class="n">63.11</td><td class="n">31.6</td><td class="n">8243 (−21%)</td></tr>
+</tbody>
+</table></div>
+<p>The tuning target was not reached on this clip: at a 6000 kbit/s CBR target the goal was at most 6300 kbit/s at
+VMAF 73.9 or better. No setting gave a decode error. In this table the CBR runs cap QP at 40 for the baseline and
+at 46 for the tuned settings. With the same cap of 40 for both, the last row's setting sends 8060 kbit/s at VMAF
+73.75 against 10261 kbit/s at VMAF 73.89 before tuning: about 21% fewer bits at the same quality, still 1.34x the
+6000 target (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/STICK-REPORT.md" target="_blank" rel="noopener noreferrer">re/STICK-REPORT.md</a>). The last row's setting is drawn as the pink
+points in the CS:GO 1080p chart above.</p>
+
+<h3>60-minute 720p30 live stream</h3>
+<p>720p30 CBR 6 Mbit/s, keyframe every 2 s, an 8-second CS:GO loop read from RAM, <code>henc -p -X</code> piped into
+ffmpeg <code>-c copy -f flv</code> to an RTMP server (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a>):</p>
+<div class="table"><table>
+<thead><tr><th>measure</th><th>result</th></tr></thead>
+<tbody>
+<tr><td>frames received</td><td>108,000 of 108,000, each checked by size and order</td></tr>
+<tr><td>bitrate at the receiving side</td><td>average 6,000 kbit/s; 10-second windows 5,963-6,029</td></tr>
+<tr><td>encoder lag behind the wall clock</td><td>median 15.3 ms; after start-up never more than 39.0 ms</td></tr>
+<tr><td>time inside the encoder</td><td>median 12.80 ms per frame (about 2.6x real-time headroom)</td></tr>
+<tr><td>decoder errors, encoder timeouts, reconnects</td><td>0, 0, 0</td></tr>
+<tr><td>VMAF (three 20 s windows: start, middle, end)</td><td>88.41, 87.18, 87.15</td></tr>
+<tr><td>CPU (henc + ffmpeg)</td><td>52.8% of one core (the board has 4)</td></tr>
+<tr><td>SoC temperature</td><td>55-58 °C, flat</td></tr>
+<tr><td>timestamps</td><td>10 ppm short: 35.7 ms behind the frame count after one hour</td></tr>
+</tbody>
+</table></div>
+<p>A public internet upload (Twitch, YouTube) was not tested.</p>
+<figure>
+<img src="charts/stream60.svg" width="760" height="400" alt="Two panels over 60 minutes of video. Top: bitrate at the receiving side. The 10-second windows stay between 5963 and 6029 kbit/s and the 1-second windows stay between 5469 and 6562 kbit/s. Bottom: the encoder's largest lag behind the wall clock in each 10 seconds stays between 18 and 28 ms after a start-up value of 1429 ms.">
+<figcaption>The 60-minute stream: 1-second and 10-second bitrate windows measured at the receiving side, and the
+encoder's lag behind the wall clock from its per-frame log. The start-up lag is off the scale and labelled. Data:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a>; plotted values: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/stream60.csv" target="_blank" rel="noopener noreferrer">data/charts/stream60.csv</a>.</figcaption>
+</figure>
+
+<h3>Long runs with henc</h3>
+<p>Two paced runs with live FLV muxing (<code>henc -p</code> into ffmpeg <code>-c copy -f flv</code>), drawn from
+their per-frame logs and a 5-second CPU and temperature sample.</p>
+<figure>
+<img src="charts/soak_1080.svg" width="760" height="660" alt="Four panels over 34.5 minutes of wall clock for CS:GO 1080p30 at a 6000 kbit/s target. Bitrate: 1-second windows between 7.2 and 10.8 Mbit/s, all above the target. QP: a ramp through 28, 30, 33, 36 and 39 in the first five frames, then 40, the cap. Lag behind real time: rises steadily to 207 seconds. Temperature 59 to 64 degrees C, henc about 48% of one core, whole board about 20% of four cores.">
+<figcaption>31 minutes of CS:GO 1080p30 at a 6000 kbit/s target. After a five-frame ramp (QP 28 to 39) the remaining
+55,795 frames sat at the QP-40 cap, so the stream averaged 9275 kbit/s, 1.55x the target: the 1080p bitrate floor. The encoder averaged 27.0 fps, so
+it fell 207 s behind real time over the run. Temperature and CPU stayed flat. Data:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a>; plotted values: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/soak_1080.csv" target="_blank" rel="noopener noreferrer">data/charts/soak_1080.csv</a>.</figcaption>
+</figure>
+<figure>
+<img src="charts/soak_720_ucodeb.svg" width="760" height="660" alt="Four panels over 5 minutes of wall clock for CS:GO 720p30 at a 6000 kbit/s target with ucode B. Bitrate: after start-up, the 1-second-window mean stays around 6000 kbit/s; the largest start-up window is 7960 kbit/s. QP moves between 27 and 39. Lag behind real time: 1.06 seconds at start-up, then about zero. Temperature 55 to 57 degrees C, henc about 29% of one core, whole board about 14% of four cores.">
+<figcaption>5 minutes of CS:GO 720p30 at 6000 kbit/s with ucode B, the CoreELEC <code>txl_h264_enc_cavlc.bin</code>
+(<code>fw_iface=1</code>), not the default ucode. It held the target (6008 kbit/s average) and real time (30.0 fps).
+The default ucode gives the same bitrate and quality. Data: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/FIRMWARE2.md" target="_blank" rel="noopener noreferrer">FIRMWARE2.md</a>; plotted values:
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/soak_720_ucodeb.csv" target="_blank" rel="noopener noreferrer">data/charts/soak_720_ucodeb.csv</a>.</figcaption>
+</figure>
+
+<h3>V4L2 path (ffmpeg) and henc</h3>
+<p>CS:GO, 600 frames, CBR, GOP 60 (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/V4L2.md" target="_blank" rel="noopener noreferrer">V4L2.md</a>):</p>
+<div class="table"><table>
+<thead><tr><th></th><th class="n">V4L2 (ffmpeg)</th><th class="n">henc</th></tr></thead>
+<tbody>
+<tr><td>720p30, 4.5 Mbit/s: encoder-side fps</td><td class="n">63.0</td><td class="n">65.5</td></tr>
+<tr><td>720p30: end-to-end fps</td><td class="n">53.1</td><td class="n">56.0</td></tr>
+<tr><td>720p30: bitrate (kbit/s)</td><td class="n">4587</td><td class="n">4588</td></tr>
+<tr><td>720p30: VMAF (first 150 frames)</td><td class="n">79.61</td><td class="n">79.59</td></tr>
+<tr><td>1080p30, 6 Mbit/s: encoder-side fps</td><td class="n">28.6</td><td class="n">30.1</td></tr>
+<tr><td>1080p30: end-to-end fps</td><td class="n">26.5</td><td class="n">26.7</td></tr>
+</tbody>
+</table></div>
+
+<h3>JPEG encoder and libjpeg-turbo</h3>
+<p>1080p, quality 85, 300 frames from the page cache (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/JPEG.md" target="_blank" rel="noopener noreferrer">JPEG.md</a>). libjpeg-turbo runs on one
+core.</p>
+<div class="table"><table>
+<thead><tr><th>1080p</th><th class="n">per-frame encode</th><th class="n">encode-only fps</th><th class="n">end to end into a pipe</th><th class="n">CPU (of one core)</th></tr></thead>
+<tbody>
+<tr><td>hardware, 250 MHz (vendor default clock)</td><td class="n">12.87 ms</td><td class="n">77.7</td><td class="n">32.1 fps</td><td class="n">58%</td></tr>
+<tr><td>hardware, 667 MHz (<code>clock_level=6</code>), cached scan buffer</td><td class="n">4.95 ms</td><td class="n">202.1</td><td class="n">81.3 fps</td><td class="n">59%</td></tr>
+<tr><td>libjpeg-turbo, accurate DCT</td><td class="n">49.16 ms</td><td class="n">20.3</td><td class="n">17.7 fps</td><td class="n">99%</td></tr>
+<tr><td>libjpeg-turbo, fast DCT</td><td class="n">45.62 ms</td><td class="n">21.9</td><td class="n">18.9 fps</td><td class="n">99%</td></tr>
+</tbody>
+</table></div>
+<div class="table"><table>
+<thead><tr><th>1080p, Annex K tables</th><th class="n">q50</th><th class="n">q85</th><th class="n">q95</th><th class="n">q100</th></tr></thead>
+<tbody>
+<tr><td>hardware bytes</td><td class="n">170,922</td><td class="n">341,316</td><td class="n">624,095</td><td class="n">1,162,916</td></tr>
+<tr><td>libjpeg-turbo bytes</td><td class="n">171,058</td><td class="n">342,674</td><td class="n">626,538</td><td class="n">1,223,880</td></tr>
+<tr><td>hardware PSNR-Y</td><td class="n">36.85</td><td class="n">41.84</td><td class="n">47.36</td><td class="n">58.84</td></tr>
+<tr><td>libjpeg-turbo PSNR-Y</td><td class="n">36.85</td><td class="n">41.84</td><td class="n">47.38</td><td class="n">59.15</td></tr>
+</tbody>
+</table></div>
+<p>The module writes the same quant and Huffman tables as libjpeg at the same quality. Every output decoded with
+ffmpeg, including a 6000-frame 1080p run with byte-repeatable output.</p>
+
+<h3>Decoder fixes</h3>
+<p>Opening the encoder after a hardware decode made the idle decoder raise its own mailbox interrupt, and the upstream
+<code>vdec_isr()</code> dereferenced a NULL session: an oops on every try (2 of 2) and a rebooting board. Results with
+the fixed decoder (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a>,
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a>):</p>
+<div class="table"><table>
+<thead><tr><th>test</th><th>result</th></tr></thead>
+<tbody>
+<tr><td>exact trigger (one decode, then an encoder open), 100 cycles</td><td>100/100 pass, run three times; every decode 120/120 frames with MD5 equal to software decode, every encode 60/60 frames decoded clean</td></tr>
+<tr><td>mixed teardown cycles (clean, early kill, mid kill and others), 100 cycles</td><td>100/100 pass, twice; 0 decoder stalls in the 20 early-kill cycles</td></tr>
+<tr><td>decoder stall after an early kill, same binary with the fix off / on</td><td>off: 17/20 (traced), 2/40 (untraced); on: 0/20, 0/40</td></tr>
+<tr><td>STREAMOFF stress with a test-only delay that widens the race window</td><td>old teardown: deadlock on the first try; fixed: 120/120, no hang</td></tr>
+<tr><td>STREAMOFF stress, natural timing</td><td>120/120, longest STREAMOFF 261 ms</td></tr>
+<tr><td>hardware decode to hardware encode, 1080p, written to a file</td><td>1000/1000 frames decode clean</td></tr>
+<tr><td>30-minute soak, hardware decode to hardware encode</td><td>40,242 frames; 0 errors, 0 encoder timeouts, 0 watchdog fires</td></tr>
+<tr><td>10-minute soak on the final module</td><td>13,360 frames; 0 errors, 0 timeouts, 0 watchdog fires</td></tr>
+</tbody>
+</table></div>
+<p>One board and correlated cycles: 0 failures in 100 cycles bounds the failure rate at 3.7% (Wilson 95%), and that
+bound is optimistic. The patched decoder is loaded by hand; the stock <code>meson_vdec</code> stays the boot
+default.</p>
+
+<h3>Throttle patches for the stock ucode</h3>
+<p>Encoder-only fps, median of 3 rounds, 300 frames, GOP 60. <code>gxl-throttle-ionly.patch</code> keeps the stock
+QDCT/VLC throttle on IDR pictures and drops it on P pictures (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/THROTTLE2.md" target="_blank" rel="noopener noreferrer">THROTTLE2.md</a>):</p>
+<div class="table"><table>
+<thead><tr><th>clip</th><th>mode</th><th class="n">stock</th><th class="n">ionly</th><th class="n">ionly / stock</th></tr></thead>
+<tbody>
+<tr><td>Hearthstone 1080p</td><td>QP 30</td><td class="n">37.6</td><td class="n">39.5</td><td class="n">1.051</td></tr>
+<tr><td>Hearthstone 1080p</td><td>CBR 6000</td><td class="n">50.1</td><td class="n">58.2</td><td class="n">1.162</td></tr>
+<tr><td>CS:GO 1080p</td><td>QP 30</td><td class="n">30.9</td><td class="n">31.1</td><td class="n">1.006</td></tr>
+<tr><td>CS:GO 1080p</td><td>CBR 6000</td><td class="n">30.5</td><td class="n">30.7</td><td class="n">1.007</td></tr>
+<tr><td>Hearthstone 720p</td><td>QP 30</td><td class="n">80.6</td><td class="n">83.8</td><td class="n">1.040</td></tr>
+<tr><td>Hearthstone 720p</td><td>CBR 6000</td><td class="n">109.1</td><td class="n">129.3</td><td class="n">1.185</td></tr>
+<tr><td>CS:GO 720p</td><td>QP 30</td><td class="n">68.1</td><td class="n">68.4</td><td class="n">1.004</td></tr>
+<tr><td>CS:GO 720p</td><td>CBR 6000</td><td class="n">65.9</td><td class="n">66.1</td><td class="n">1.003</td></tr>
+</tbody>
+</table></div>
+<p><code>ionly</code> had no timeout in any test, a 30-minute soak included, and its IDR output is byte-identical to
+stock. Removing the throttle (<code>gxl-throttle-none</code>) or loosening it to a four-macroblock lead
+(<code>gxl-throttle-lead4</code>) hangs on large 1080p IDR pictures: 35 failed runs. The stock file stays the default; <code>ionly</code> is an opt-in.</p>
+
+<h2 id="quick-start">Quick start</h2>
+<p>On the board you need the kernel headers for the running kernel, gcc, make and Python 3. The full commands,
+options and module parameters are on the <a href="usage.html">usage page</a>.</p>
+<pre><code>python3 firmware/fetch-and-verify.py             # download and check h264_enc_mc_gxl.bin
+# only on the tested board setup (kernel built with a newer gcc and glibc, see below):
+(cd /lib/modules/$(uname -r)/build/scripts/mod &amp;&amp; \
+  gcc -O2 -I. -I../include -o "$OLDPWD/hosttools/modpost" modpost.c file2alias.c sumversion.c symsearch.c)
+make -C kmod                                     # kmod/amvenc.ko
+make -C v4l2                                     # v4l2/amvenc_v4l2.ko (optional)
+make -C jpeg &amp;&amp; make -C jpeg hjpeg               # jpeg/amvjpeg.ko and jpeg/hjpeg (optional)
+gcc -O2 -Wall -pthread -o tool/henc tool/henc.c tool/sps.c -lm</code></pre>
+<p>The <code>modpost</code> line runs in a subshell, so you stay at the top of the repository. It is needed only
+because the kernel used here was built with a newer gcc and glibc than the board's Debian. Once
+<code>hosttools/modpost</code> exists, the <code>kmod</code>, <code>v4l2</code> and <code>jpeg</code> Makefiles build
+with it and with <code>hosttools/gcc-wrap</code>; without it they use the kernel's own compiler settings and
+<code>modpost</code>, which is what a system whose compiler matches the kernel needs (see
+<a href="usage.html#build">Build</a>).</p>
+<p class="note"><strong>Loading these modules can hang or crash the board.</strong> They are experimental out-of-tree
+kernel modules, and a patched firmware file is modified Amlogic ucode. Load only one encoder module at a time
+(<code>amvenc</code>, <code>amvenc_v4l2</code> or <code>amvjpeg</code>). The replacement decoder
+<code>dec/meson-vdec.ko</code> is loaded by hand; never install it over <code>/lib/modules</code>. A reboot unloads
+them all and brings back the stock decoder.</p>
+<p>Encode with <code>henc</code>:</p>
+<pre><code>sudo install -D -m644 firmware/h264_enc_mc_gxl.bin /lib/firmware/amvenc/h264_enc_mc_gxl.bin
+sudo insmod kmod/amvenc.ko
+ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 150 -pix_fmt nv12 -f rawvideo in.nv12
+sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -b 4500 -r 30 -g 60 -X   # CBR 4.5 Mbit/s
+sudo rmmod amvenc</code></pre>
+<p>Or through ffmpeg. Load <code>amvenc_v4l2.ko</code> instead of <code>amvenc.ko</code>, never next to it:</p>
+<pre><code>sudo insmod v4l2/amvenc_v4l2.ko
+ffmpeg -i in.mkv -vf format=nv12 -c:v h264_v4l2m2m -b:v 4500k -g 60 -qmax 40 out.mp4
+sudo rmmod amvenc_v4l2</code></pre>
+<p class="note"><strong>The user who runs ffmpeg must be in group <code>video</code></strong> (the node is
+<code>root:video 0660</code>). Add the user once with <code>sudo usermod -aG video "$USER"</code>, then log in again: a
+group change only reaches new logins, and a running tmux server keeps the old groups. Without it ffmpeg fails with
+"Could not find a valid device". <code>henc</code> and <code>hjpeg</code> still need root.</p>
+
+<h2 id="firmware">Firmware</h2>
+<p><strong>No Amlogic firmware is in this repository.</strong> You download the stock ucode from a public third-party
+source yourself; <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/firmware/fetch-and-verify.py" target="_blank" rel="noopener noreferrer">firmware/fetch-and-verify.py</a> does that and writes the
+file only if its sha256 matches.</p>
+<ul>
+<li>H.264: <code>h264_enc_mc_gxl.bin</code> from khadas/linux commit <code>1bd6972c</code> (<code>h264_enc_gxl.h</code>,
+a C array), sha256 <code>9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684</code>. It is byte-identical to
+the ucode in the stock Android kernel of the board used here.</li>
+<li>JPEG: <code>gxl_jpeg_enc.bin</code> from a CoreELEC <code>media_modules-aml</code> ucode pack, sha256
+<code>4cbb8a9c25038d5d968f2e79de544a469aec820b470d91f0d3cd24d1e210223f</code>, fetched by
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/jpeg/fetch-firmware.py" target="_blank" rel="noopener noreferrer">jpeg/fetch-firmware.py</a> or <code>fetch-and-verify.py ce_jpeg</code>.</li>
+<li><code>fetch-and-verify.py --list</code> shows every known public variant with its URL and sha256
+(<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/firmware/README.md" target="_blank" rel="noopener noreferrer">firmware/README.md</a>).</li>
+</ul>
+<p>Amlogic publishes these files without a licence that we know of. Downloading, modifying and loading them is your
+own decision. The firmware patches in <code>re/patches/</code> are text diffs of the disassembled source, applied to
+your download by <code>re/tools/fwpatch.py</code>, which checks the stock, source and result sha256 values
+(<a href="usage.html#patch">Patch the firmware</a>).</p>
+
+<h2 id="limits">Limits and not tested</h2>
+<ul>
+<li>One board, one kernel (6.12.114) and ffmpeg 5.1.9. Other GXL boards are untested. <code>kmod/dkms.conf</code> is
+written but DKMS was not tested.</li>
+<li>Fast-motion 1080p30 does not fit live streaming: the bitrate floor near 10 Mbit/s and the 27-30 fps ceiling rule it
+out. Use 1080p30 only for slow or static content.</li>
+<li>A public internet upload (Twitch, YouTube) was not tested. The 60-minute stream used a loop from RAM, with no
+capture device and no audio. Glass-to-glass latency was not measured.</li>
+<li>The stream's timestamps run 10 ppm short (35.7 ms over an hour). Decoders do not mind; a strict ingest might.</li>
+<li>One HCODEC module at a time: <code>amvenc</code>, <code>amvenc_v4l2</code> and <code>amvjpeg</code> refuse to
+load or open while another is loaded. Concurrent JPEG encode and hardware decode is untested.</li>
+<li>The modules write the HCODEC clock register directly, behind the clock framework. <code>amvenc</code> allocates a
+28 MiB CMA buffer per open.</li>
+<li>The ucode cannot drain a full bitstream buffer, so the module refuses, before the hardware starts, any frame whose
+QP is below the floor for its size and buffer. With the default 8 MiB buffer every QP 0-51 is allowed up to
+1920x1088.</li>
+<li>Hardware decode to hardware encode goes through the CPU: ffmpeg 5.1 copies every decoded frame into the encoder's
+buffer, which limits 1080p to about 22 fps.</li>
+<li>The decoder fixes are active only when the patched <code>dec/meson-vdec.ko</code> is loaded by hand. With the
+stock decoder (the boot default) the stall race and its whole-word register writes remain. ffmpeg 5.1 ignores the
+decoder watchdog's queue error.</li>
+<li><code>gxl-nop-sadctl0-w2482.patch</code> was not run. <code>gxl-throttle-ionly.patch</code> was tested on two
+clips and one soak, so it is not a default.</li>
+<li>JPEG: MJPEG muxing into MP4 or MKV and network streaming were not checked.</li>
+</ul>
+
+<h2 id="licence">Licence</h2>
+<p>Every source file names its licence in an <code>SPDX-License-Identifier</code> line; the texts are in
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/tree/main/LICENSES" target="_blank" rel="noopener noreferrer">LICENSES/</a>. Summary of <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>:</p>
+<div class="table"><table>
+<thead><tr><th>licence</th><th>files</th></tr></thead>
+<tbody>
+<tr><td>GPL-2.0-or-later</td><td><code>kmod/</code>, <code>tool/</code>, <code>hosttools/</code>, <code>harden/</code>,
+<code>jpeg/</code>, <code>re/hcodec_regmap.txt</code>, <code>data/charts/</code> (chart tables and
+<code>charts.py</code>); <code>dec/*.c</code>, <code>dec/*.h</code> (BayLibre and
+LibreELEC notices kept); <code>v4l2/Makefile</code>, <code>v4l2/rc.h</code>, <code>v4l2/test_rc.c</code>. The Amlogic
+vendor parts keep their Amlogic notices.</td></tr>
+<tr><td>GPL-2.0-only</td><td><code>v4l2/amvenc_v4l2.c</code> (so the built V4L2 module is GPL-2.0-only);
+<code>dec/Makefile</code>, <code>dec/Kconfig</code>, <code>dec/build.sh</code></td></tr>
+<tr><td>0BSD</td><td><code>re/tools/</code>, <code>firmware/fetch-and-verify.py</code></td></tr>
+<tr><td>0BSD and CC-BY-SA-4.0</td><td><code>re/ext/amlogic-video-codec-re/</code> by Forest Crossman: the software
+under 0BSD, the notes and README under CC-BY-SA-4.0</td></tr>
+<tr><td>as the patched file</td><td><code>patches/decoder-hw21.patch</code>, <code>patches/encoder-hw21.patch</code></td></tr>
+<tr><td>GPL-2.0-or-later, Amlogic context unlicensed</td><td><code>re/patches/</code>: our headers and added lines are
+GPL-2.0-or-later; the context lines are disassembled Amlogic firmware, which no licence here covers</td></tr>
+<tr><td>documentation</td><td>each document has the licence of the code it sits with; <code>README.md</code> and the
+top-level notes are GPL-2.0-or-later</td></tr>
+</tbody>
+</table></div>
+<p><strong>No licence is granted for Amlogic firmware</strong>, its disassembly, or binaries built from it. The software
+is provided "as is", without warranty: loading a kernel module or a modified ucode can hang or crash the device. This
+is not legal advice.</p>
+
+<h2 id="docs">Documentation</h2>
+<p>The notes in the repository record each piece of work with its method, numbers and limits.</p>
+<div class="table"><table>
+<thead><tr><th>file</th><th>what</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/README.md" target="_blank" rel="noopener noreferrer">README.md</a></td><td>overview, build, usage, layout</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/REPORT.md" target="_blank" rel="noopener noreferrer">REPORT.md</a></td><td>the port, first benchmarks, and the hardware encoder against x264 for live streaming</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/TUNING.md" target="_blank" rel="noopener noreferrer">TUNING.md</a></td><td>host-side tuning of the intra/inter and skip decisions</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HEADERS.md" target="_blank" rel="noopener noreferrer">HEADERS.md</a></td><td>SPS rewrite on the host: Constrained Baseline, level, VUI timing</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/PROFILES.md" target="_blank" rel="noopener noreferrer">PROFILES.md</a></td><td>what else the encode hardware can do: H.264 tools, other encoders, helper blocks</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/CABAC-TEST.md" target="_blank" rel="noopener noreferrer">CABAC-TEST.md</a></td><td>the CABAC ucode on GXL (it does not work)</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/FIRMWARE2.md" target="_blank" rel="noopener noreferrer">FIRMWARE2.md</a></td><td>every public GXL-capable encoder ucode, loaded and compared</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/THROTTLE.md" target="_blank" rel="noopener noreferrer">THROTTLE.md</a></td><td>the QDCT/VLC throttle: stock ucode against the CoreELEC ucode</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/THROTTLE2.md" target="_blank" rel="noopener noreferrer">THROTTLE2.md</a></td><td>cheaper throttle patches for the stock ucode</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HARDEN.md" target="_blank" rel="noopener noreferrer">HARDEN.md</a></td><td>driver hardening: timeout diagnostics, multi-slice, bitstream buffer limits, RGB input</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/V4L2.md" target="_blank" rel="noopener noreferrer">V4L2.md</a></td><td>the V4L2 mem2mem module for ffmpeg <code>h264_v4l2m2m</code></td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/JPEG.md" target="_blank" rel="noopener noreferrer">JPEG.md</a></td><td>the JPEG and MJPEG encoder</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a></td><td>the 60-minute 720p30 RTMP stream</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW20.md" target="_blank" rel="noopener noreferrer">HW20.md</a></td><td>ffmpeg hardware decode to hardware encode, and 60 minutes of 1080p through <code>h264_v4l2m2m</code></td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a></td><td>the decoder oops when the encoder opens, and its fixes</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a></td><td>decoder teardown, watchdog, shared registers, the stall root cause, and the pass bar</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a></td><td>the STREAMOFF deadlock in decoder teardown: reproduced, fixed and retested</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/RE-REPORT.md" target="_blank" rel="noopener noreferrer">re/RE-REPORT.md</a></td><td>static analysis of the AMRISC encoder ucode: where the intra/inter decision lives</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/RE2-REPORT.md" target="_blank" rel="noopener noreferrer">re/RE2-REPORT.md</a></td><td>the instruction set decoded at the operand level, <code>dis1.py</code>, the wait-point map</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/ASM-REPORT.md" target="_blank" rel="noopener noreferrer">re/ASM-REPORT.md</a></td><td>the assembler, the source patch format and the firmware provenance</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/STICK-REPORT.md" target="_blank" rel="noopener noreferrer">re/STICK-REPORT.md</a></td><td>patched ucodes run on the board</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/dec/README.md" target="_blank" rel="noopener noreferrer">dec/README.md</a></td><td>decoder source provenance and build</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/firmware/README.md" target="_blank" rel="noopener noreferrer">firmware/README.md</a></td><td>firmware variants, sources and sha256 values</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/README.md" target="_blank" rel="noopener noreferrer">data/charts/README.md</a></td><td>the chart data tables, their columns and sources, and how to redraw the charts</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="related">Related and upstream projects</h2>
+<ul>
+<li><a href="https://github.com/khadas/linux/tree/Nougat/drivers/amlogic/amports" target="_blank" rel="noopener noreferrer">khadas/linux, branch Nougat</a>:
+the vendor 3.14 encoder driver that <code>kmod/</code> is ported from; the same tree holds the GXL ucode as a C
+array.</li>
+<li><a href="https://github.com/cyrozap/amlogic-video-codec-re" target="_blank" rel="noopener noreferrer">cyrozap/amlogic-video-codec-re</a>: Forest Crossman's
+AMRISC instruction set notes and disassembler, which <code>re/tools/dis1.py</code> builds on (copy in
+<code>re/ext/</code>).</li>
+<li><a href="https://github.com/devkeviny/meson-gxl-codecs" target="_blank" rel="noopener noreferrer">devkeviny/meson-gxl-codecs</a>: a V4L2 encoder for the same
+block using the newer CoreELEC ucode; <code>v4l2/amvenc_v4l2.c</code> follows it.</li>
+<li><a href="https://github.com/YoungSx/onecloud-meson8b-vcodec" target="_blank" rel="noopener noreferrer">YoungSx/onecloud-meson8b-vcodec</a>: H.264 and JPEG
+encoding on the older Meson8b HCODEC as V4L2 modules.</li>
+<li><a href="https://github.com/CoreELEC/media_modules-aml" target="_blank" rel="noopener noreferrer">CoreELEC/media_modules-aml</a>:
+the public source of the JPEG ucode and of the other encoder ucode variants.</li>
+<li><a href="https://github.com/unifreq/linux-6.12.y" target="_blank" rel="noopener noreferrer">unifreq/linux-6.12.y</a>: the kernel tree whose
+<code>meson_vdec</code> staging decoder (BayLibre, with the LibreELEC HEVC patches) <code>dec/</code> is based on.</li>
+<li><a href="https://media.xiph.org/video/derf/twitch/" target="_blank" rel="noopener noreferrer">Xiph "Twitch" game clips</a>: the CS:GO and Hearthstone test
+material (public domain per its <code>copyright.txt</code>).</li>
+</ul>
+</main>
+<footer>
+<p>© 2026 Artur Bondarenko. The text of this site is licensed
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/LICENSES/GPL-2.0-or-later.txt" target="_blank" rel="noopener noreferrer">GPL-2.0-or-later</a>,
+like the repository's documentation. The code licences are listed in
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>.
+Nothing here grants any rights in Amlogic firmware.</p>
+<p>Source: <a href="https://github.com/BondarenkoArtur/s905-hwenc" target="_blank" rel="noopener noreferrer">github.com/BondarenkoArtur/s905-hwenc</a></p>
+</footer>
+</body>
+</html>

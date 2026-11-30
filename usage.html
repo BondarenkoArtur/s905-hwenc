@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Usage: s905-hwenc</title>
+<meta name="description" content="Build, firmware download, henc, ffmpeg h264_v4l2m2m, JPEG, firmware patches and the patched decoder for the s905-hwenc Amlogic GXL encoder modules.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="site"><a href="index.html">s905-hwenc</a></p>
+<nav aria-label="Site">
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="usage.html" aria-current="page">Usage</a></li>
+<li><a href="https://github.com/BondarenkoArtur/s905-hwenc" target="_blank" rel="noopener noreferrer">Repository</a></li>
+</ul>
+</nav>
+</header>
+<main>
+<h1>Usage</h1>
+<p>All commands run on the board, from the top of the repository. They come from the repository's
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/README.md" target="_blank" rel="noopener noreferrer">README.md</a> and the notes linked in each section.</p>
+
+<nav aria-label="Contents">
+<ul class="toc">
+<li><a href="#firmware">Get the firmware</a></li>
+<li><a href="#build">Build</a></li>
+<li><a href="#encode">Load, encode, unload</a></li>
+<li><a href="#henc">henc options</a></li>
+<li><a href="#params">Module parameters</a></li>
+<li><a href="#tuned">Tuned settings</a></li>
+<li><a href="#stream">Live stream</a></li>
+<li><a href="#v4l2">ffmpeg through V4L2</a></li>
+<li><a href="#jpeg">JPEG and MJPEG</a></li>
+<li><a href="#patch">Patch the firmware</a></li>
+<li><a href="#decoder">Patched decoder</a></li>
+</ul>
+</nav>
+
+<h2 id="firmware">Get the firmware</h2>
+<pre><code>python3 firmware/fetch-and-verify.py            # h264_enc_mc_gxl.bin, the one the module loads
+python3 firmware/fetch-and-verify.py --list     # every known public variant, URL and sha256
+python3 firmware/fetch-and-verify.py --all      # fetch and check all of them</code></pre>
+<p>The script refuses any file whose sha256 does not match. It needs only the Python 3 standard library. See
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/firmware/README.md" target="_blank" rel="noopener noreferrer">firmware/README.md</a> for the table of variants.</p>
+
+<h2 id="build">Build</h2>
+<p>You need the kernel headers for the running kernel, gcc, make and Python 3.</p>
+<pre><code># first, only on the tested board setup (kernel built with a newer gcc and glibc, see below):
+(cd /lib/modules/$(uname -r)/build/scripts/mod &amp;&amp; \
+  gcc -O2 -I. -I../include -o "$OLDPWD/hosttools/modpost" modpost.c file2alias.c sumversion.c symsearch.c)
+make -C kmod                                     # builds kmod/amvenc.ko
+make -C v4l2                                     # builds v4l2/amvenc_v4l2.ko (optional)
+make -C jpeg &amp;&amp; make -C jpeg hjpeg               # builds jpeg/amvjpeg.ko and jpeg/hjpeg (optional)
+gcc -O2 -Wall -pthread -o tool/henc tool/henc.c tool/sps.c -lm</code></pre>
+<p>The first command rebuilds the headers package's own <code>modpost</code> as <code>hosttools/modpost</code> with the
+board's gcc; it runs in a subshell, so you stay at the top of the repository. It is needed only because the kernel
+used here was built with gcc 15 and glibc 2.38 while the board's Debian had gcc 12 and glibc 2.36, so the shipped
+<code>modpost</code> does not run. Once <code>hosttools/modpost</code> exists, the <code>kmod</code>, <code>v4l2</code>
+and <code>jpeg</code> Makefiles build with it and with <code>hosttools/gcc-wrap</code>. Without it they use the
+kernel's own compiler settings and <code>modpost</code>, which is what a system whose compiler matches the kernel
+needs.</p>
+<p>The module finds the DOS registers, clocks and power domain through the mainline <code>amlogic,gxl-vdec</code>
+device-tree node; the device tree is not changed. After a kernel update, rebuild against the new headers.</p>
+
+<h2 id="encode">Load, encode, unload</h2>
+<p class="note"><strong>Loading these modules can hang or crash the board.</strong> They are experimental out-of-tree
+kernel modules, and a patched firmware file is modified Amlogic ucode. Load only one encoder module at a time
+(<code>amvenc</code>, <code>amvenc_v4l2</code> or <code>amvjpeg</code>). The replacement decoder
+<code>dec/meson-vdec.ko</code> is loaded by hand; never install it over <code>/lib/modules</code>. A reboot unloads
+them all and brings back the stock decoder.</p>
+<pre><code>sudo install -D -m644 firmware/h264_enc_mc_gxl.bin /lib/firmware/amvenc/h264_enc_mc_gxl.bin
+sudo insmod kmod/amvenc.ko          # dmesg: "amvenc: ready, /dev/amvenc_avc, ..."
+ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 150 -pix_fmt nv12 -f rawvideo in.nv12
+sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -q 28 -g 30           # constant QP
+sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -b 4500 -r 30 -g 60 -X # CBR 4.5 Mbit/s
+ffmpeg -i src -f rawvideo -pix_fmt nv12 - \
+  | sudo tool/henc -W 1280 -H 720 -i - -o - -b 6000 -r 30 -g 60 -p -X \
+  | ffmpeg -f h264 -framerate 30 -i - -c copy -f flv out.flv                # live-style pipe
+sudo rmmod amvenc</code></pre>
+
+<h2 id="henc">henc options</h2>
+<div class="table"><table>
+<thead><tr><th>option</th><th>meaning</th></tr></thead>
+<tbody>
+<tr><td><code>-W</code>, <code>-H</code></td><td>size; width a multiple of 16, of 32 for the fast two-slot path</td></tr>
+<tr><td><code>-q</code></td><td>constant QP</td></tr>
+<tr><td><code>-b</code></td><td>CBR target in kbit/s</td></tr>
+<tr><td><code>-r</code></td><td>frame rate</td></tr>
+<tr><td><code>-Q qmin:qmax</code></td><td>QP range</td></tr>
+<tr><td><code>-g</code></td><td>IDR interval</td></tr>
+<tr><td><code>-n</code></td><td>number of frames</td></tr>
+<tr><td><code>-i -</code>, <code>-o -</code></td><td>stdin, stdout</td></tr>
+<tr><td><code>-p</code></td><td>real-time pacing</td></tr>
+<tr><td><code>-L n</code></td><td>loop the input</td></tr>
+<tr><td><code>-l file.csv</code></td><td>per-frame stats</td></tr>
+<tr><td><code>-S list</code>, <code>-X</code></td><td>SPS rewrite; <code>-X</code> is the recommended set (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HEADERS.md" target="_blank" rel="noopener noreferrer">HEADERS.md</a>)</td></tr>
+<tr><td><code>-y rows</code></td><td>macroblock rows per slice</td></tr>
+<tr><td><code>-f nv12|rgb24|rgba</code></td><td>input format</td></tr>
+<tr><td><code>-T 1</code></td><td>fill the CBR table in the vendor layout (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/TUNING.md" target="_blank" rel="noopener noreferrer">TUNING.md</a>)</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="params">Module parameters</h2>
+<ul>
+<li><code>fw_name</code>: ucode file under <code>/lib/firmware</code>, default <code>amvenc/h264_enc_mc_gxl.bin</code>.</li>
+<li><code>fw_iface</code>: 0 for the 3.14 host interface, 1 for the 4.9 <code>media_modules</code> interface used by newer
+ucodes.</li>
+<li><code>bs_kib</code>: bitstream buffer, 256..16384 KiB, default 8192. A smaller buffer raises the QP floor.</li>
+<li><code>ovr_reg</code>, <code>ovr_val</code>, <code>ovr_mask</code>: up to 16 register overrides written just before
+each frame starts; see the comment in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/kmod/amvenc.c" target="_blank" rel="noopener noreferrer">kmod/amvenc.c</a>.</li>
+</ul>
+
+<h2 id="tuned">Tuned settings</h2>
+<p>The best host-side setting from <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/TUNING.md" target="_blank" rel="noopener noreferrer">TUNING.md</a>, about 21% lower bitrate for equal quality on
+fast 1080p motion. The old behaviour is the default for every knob.</p>
+<pre><code>sudo insmod kmod/amvenc.ko ovr_reg=0x1f6c,0x1f50 ovr_val=0x40,0x00080040 ovr_mask=0xfff,0xffffffff
+sudo tool/henc ... -T 1 -Q 18:46</code></pre>
+<p><code>ovr_on</code> = 1 (the default) applies the overrides to P frames only.</p>
+<p>For CBR on fast 1080p motion the QP cap matters: at a 6000 kbit/s target with these settings, a QP cap
+(the <code>-Q</code> maximum) of 40 gave 8060 kbit/s at VMAF 73.75 and a cap of 46 gave 7202 kbit/s at VMAF 63.1 on the
+full CS:GO 1080p clip
+(<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/STICK-REPORT.md" target="_blank" rel="noopener noreferrer">re/STICK-REPORT.md</a>).</p>
+
+<h2 id="stream">Live stream</h2>
+<p>The encoder side of the 60-minute 720p30 test in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a>, with the module loaded with
+the tuned settings above. Replace <code>&lt;rtmp-url&gt;</code> with your server.</p>
+<pre><code>sudo tool/henc -W 1280 -H 720 -i clip.nv12 -L 100000 -n 108000 -o - \
+     -b 6000 -r 30 -g 60 -T 1 -Q 18:46 -X -p 2&gt; henc.err \
+  | ffmpeg -hide_banner -v warning -probesize 32768 -analyzeduration 0 -f h264 -framerate 30 -i - -c copy \
+     -f flv '&lt;rtmp-url&gt;' 2&gt; ffmpeg.err</code></pre>
+<p>The small probe (<code>-probesize 32768 -analyzeduration 0</code>) stops ffmpeg from holding about 4 s of frames
+and sending them in one burst.</p>
+
+<h2 id="v4l2">ffmpeg through V4L2</h2>
+<p><code>v4l2/amvenc_v4l2.ko</code> compiles <code>kmod/amvenc.c</code> in and replaces its device with a V4L2
+mem2mem encoder node. Load it instead of <code>amvenc.ko</code>, never next to it (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/V4L2.md" target="_blank" rel="noopener noreferrer">V4L2.md</a>):</p>
+<pre><code>sudo insmod v4l2/amvenc_v4l2.ko
+ffmpeg -f rawvideo -pix_fmt nv12 -s 1280x720 -r 30 -i in.nv12 \
+     -c:v h264_v4l2m2m -b:v 4500k -g 60 -qmax 40 -f h264 out.h264
+ffmpeg -i in.mkv -vf format=nv12 -c:v h264_v4l2m2m -b:v 4500k -g 60 -qmax 40 out.mp4
+sudo rmmod amvenc_v4l2</code></pre>
+<p class="note"><strong>The user who runs ffmpeg must be in group <code>video</code></strong> (the node is
+<code>root:video 0660</code>). Add the user once with <code>sudo usermod -aG video "$USER"</code>, then log in again: a
+group change only reaches new logins, and a running tmux server keeps the old groups. Without it ffmpeg fails with
+"Could not find a valid device". Only loading and unloading the module needs <code>sudo</code>. The node takes NV12
+only. <code>henc</code> and <code>hjpeg</code> still need root for <code>/dev/amvenc_avc</code> and
+<code>/dev/jpegenc</code>.</p>
+
+<h2 id="jpeg">JPEG and MJPEG</h2>
+<p>The JPEG ucode has no redistribution licence either. <code>jpeg/fetch-firmware.py</code> downloads it from a pinned
+public URL and checks its sha256 (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/JPEG.md" target="_blank" rel="noopener noreferrer">JPEG.md</a>).</p>
+<pre><code>python3 jpeg/fetch-firmware.py
+sudo install -D -m644 jpeg/firmware/gxl_jpeg_enc.bin /lib/firmware/amvjpeg/gxl_jpeg_enc.bin
+sudo insmod jpeg/amvjpeg.ko clock_level=6
+sudo jpeg/hjpeg -W 1920 -H 1080 -q 85 -i in.nv12 -o 'f%04d.jpg'            # one JPEG per frame
+ffmpeg -i clip.mkv -pix_fmt nv12 -f rawvideo - | sudo jpeg/hjpeg -W 1280 -H 720 -q 85 -i - -o out.mjpeg
+sudo rmmod amvjpeg</code></pre>
+<p><code>hjpeg</code> takes <code>-f nv12|nv21|yuv420p|yuyv422|yuv444p|rgb24</code>, <code>-s 420|422</code> and
+<code>-q 1..100</code> (the same scaling as libjpeg). The MJPEG output is plain JPEGs back to back
+(<code>ffmpeg -f mjpeg</code>). <code>clock_level</code> 6 is 667 MHz; the vendor default is 1 (250 MHz).</p>
+
+<h2 id="patch">Patch the firmware</h2>
+<p><code>re/tools/dis1.py --asm</code> turns a ucode blob into editable assembler source and
+<code>re/tools/asm.py</code> assembles it back; the round trip is byte-identical for all six known GX-family encoder
+blobs (<code>python3 re/tools/test_asm.py</code> after <code>fetch-and-verify.py --all</code>). A patch in
+<code>re/patches/</code> is a unified diff of that source with a header that pins the stock blob's sha256, the source's
+sha256 and the result's sha256. <code>re/tools/fwpatch.py apply</code> checks all three, applies hunks by exact
+context with no fuzz, and assembles with warnings treated as errors (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/ASM-REPORT.md" target="_blank" rel="noopener noreferrer">re/ASM-REPORT.md</a>).</p>
+<pre><code>python3 firmware/fetch-and-verify.py
+python3 re/tools/fwpatch.py apply firmware/h264_enc_mc_gxl.bin re/patches/gxl-throttle-ionly.patch -o h264_enc_mc_gxl_ionly.bin
+sudo install -m 644 h264_enc_mc_gxl_ionly.bin /lib/firmware/amvenc/
+sudo insmod kmod/amvenc.ko fw_name=amvenc/h264_enc_mc_gxl_ionly.bin
+# back to stock: sudo rmmod amvenc; sudo insmod kmod/amvenc.ko</code></pre>
+<p>Load a patched file under its own name and keep the stock file as the default, so a module reload always gets you
+back. <code>fwpatch.py make</code> writes a new patch from an edited source file.</p>
+<div class="table"><table>
+<thead><tr><th>patch</th><th>change</th><th>on the S905L board</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-level42.patch" target="_blank" rel="noopener noreferrer">gxl-level42</a></td><td>SPS <code>level_idc</code> 40 → 42</td><td>runs; the stream differs from stock in exactly that SPS byte</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-mesub-refmv4.patch" target="_blank" rel="noopener noreferrer">gxl-mesub-refmv4</a></td><td><code>ME_SUB_REF_MV_CTL[27:24]</code> 2 → 4</td><td>runs; no rate-distortion change beyond run-to-run noise</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-mesub-host.patch" target="_blank" rel="noopener noreferrer">gxl-mesub-host</a></td><td>the ucode stops writing the seven <code>ME_SUB_*</code> registers, so the host owns them</td><td>runs; with the stock values it matches stock</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-heartbeat.patch" target="_blank" rel="noopener noreferrer">gxl-heartbeat</a></td><td>per-macroblock counters in two scratch registers, to locate a hang</td><td>runs; 8160 counts per 1080p frame, no measurable cost</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-nop-sadctl0-w2482.patch" target="_blank" rel="noopener noreferrer">gxl-nop-sadctl0-w2482</a></td><td>one register write at word 2482 becomes a nop</td><td><strong>not run</strong></td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-throttle-ionly.patch" target="_blank" rel="noopener noreferrer">gxl-throttle-ionly</a></td><td>stock QDCT/VLC throttle on IDR pictures, none on P pictures</td><td>runs; +4-19% encoder speed on static content, about +0.5% on fast motion; IDR output identical to stock; no timeout in any test. The recommended opt-in</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-throttle-lead2.patch" target="_blank" rel="noopener noreferrer">gxl-throttle-lead2</a></td><td>QDCT may run 2 macroblocks ahead of VLC instead of 1</td><td>runs; as fast as <code>ionly</code>, but IDR pictures change slightly</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-throttle-fast1.patch" target="_blank" rel="noopener noreferrer">gxl-throttle-fast1</a></td><td>the throttle hand-over moves into the interrupt handler</td><td>runs; no speed gain</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-throttle-lead4.patch" target="_blank" rel="noopener noreferrer">gxl-throttle-lead4</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/patches/gxl-throttle-none.patch" target="_blank" rel="noopener noreferrer">gxl-throttle-none</a></td><td>lead 4, or no throttle</td><td><strong>hang</strong> on large 1080p IDR pictures. Kept to show the limit</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="decoder">Patched decoder</h2>
+<p><code>dec/</code> holds the board kernel's own <code>meson_vdec</code> staging decoder source with the fixes described
+in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a> and <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a>;
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/patches/decoder-hw21.patch" target="_blank" rel="noopener noreferrer">patches/decoder-hw21.patch</a> is the whole change as one diff. Build and load
+by hand, only after the stock module is gone (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/dec/README.md" target="_blank" rel="noopener noreferrer">dec/README.md</a>):</p>
+<pre><code>bash dec/build.sh                   # needs hosttools/modpost, see Build</code></pre>
+<p class="note"><strong>The next line replaces the running video decoder</strong> with experimental code that can
+hang or crash the board. Never install it over <code>/lib/modules</code>; a reboot brings the stock module back.</p>
+<pre><code>sudo rmmod meson_vdec &amp;&amp; sudo insmod dec/meson-vdec.ko</code></pre>
+</main>
+<footer>
+<p>© 2026 Artur Bondarenko. The text of this site is licensed
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/LICENSES/GPL-2.0-or-later.txt" target="_blank" rel="noopener noreferrer">GPL-2.0-or-later</a>,
+like the repository's documentation. The code licences are listed in
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>.
+Nothing here grants any rights in Amlogic firmware.</p>
+<p>Source: <a href="https://github.com/BondarenkoArtur/s905-hwenc" target="_blank" rel="noopener noreferrer">github.com/BondarenkoArtur/s905-hwenc</a></p>
+</footer>
+</body>
+</html>

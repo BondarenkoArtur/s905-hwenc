@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* s905-hwenc project site. System fonts only, no external resources. */
+:root {
+	color-scheme: light dark;
+	--fg: #1d1f21;
+	--muted: #5a5f66;
+	--bg: #ffffff;
+	--panel: #f4f5f7;
+	--line: #d5d8dc;
+	--link: #0a58b8;
+	--visited: #6a3fa0;
+	--warn-bg: #fff6db;
+	--warn-line: #e0c060;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--fg: #e3e5e8;
+		--muted: #a0a6ad;
+		--bg: #15171a;
+		--panel: #1f2226;
+		--line: #3a3f45;
+		--link: #7ab4ff;
+		--visited: #c3a2f0;
+		--warn-bg: #2e2812;
+		--warn-line: #7a6420;
+	}
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--fg);
+	font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+header, main, footer { max-width: 52rem; margin: 0 auto; padding: 0 1rem; }
+header {
+	display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+	gap: 0.5rem 1.5rem; padding-top: 1rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line);
+}
+header .site { margin: 0; font-weight: 600; font-size: 1.1rem; }
+header .site a { color: var(--fg); text-decoration: none; }
+nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+nav a[aria-current="page"] { color: var(--fg); font-weight: 600; text-decoration: none; }
+main { padding-top: 0.5rem; padding-bottom: 2rem; }
+footer { border-top: 1px solid var(--line); padding-top: 0.75rem; padding-bottom: 2rem; color: var(--muted); font-size: 0.9rem; }
+h1 { font-size: 1.7rem; line-height: 1.25; margin: 1.2rem 0 0.6rem; }
+h2 { font-size: 1.35rem; margin: 2rem 0 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.1rem; margin: 1.4rem 0 0.4rem; }
+a { color: var(--link); }
+a:visited { color: var(--visited); }
+p, ul, ol { margin: 0.5rem 0 0.8rem; }
+li { margin: 0.15rem 0; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.88em; }
+code { background: var(--panel); padding: 0.05em 0.3em; border-radius: 3px; overflow-wrap: anywhere; }
+pre {
+	background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+	padding: 0.6rem 0.75rem; overflow-x: auto; line-height: 1.4;
+}
+pre code { background: none; padding: 0; overflow-wrap: normal; }
+.table { overflow-x: auto; margin: 0.6rem 0 1rem; }
+table { border-collapse: collapse; font-size: 0.92rem; min-width: 100%; }
+th, td { border: 1px solid var(--line); padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+th { background: var(--panel); }
+td.n, th.n { text-align: right; white-space: nowrap; }
+caption { caption-side: top; text-align: left; color: var(--muted); font-size: 0.9rem; padding-bottom: 0.25rem; }
+.note {
+	background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 4px;
+	padding: 0.5rem 0.75rem; margin: 0.8rem 0;
+}
+figure { margin: 0.8rem 0 1.2rem; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
+figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 0.35rem; }
+.muted { color: var(--muted); }
+.toc { columns: 2 14rem; }
+@media (max-width: 30rem) {
+	body { font-size: 15px; }
+	h1 { font-size: 1.45rem; }
+}
