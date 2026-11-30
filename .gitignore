@@ -1,0 +1,25 @@
+# Amlogic firmware and anything built from it never goes into git.
+*.bin
+firmware/*.bin
+re/dl/
+re/scratch/
+# build output
+*.ko
+*.o
+*.mod
+*.mod.c
+*.cmd
+.*.cmd
+Module.symvers
+modules.order
+kmod/.tmp_versions/
+tool/henc
+tool/spsfix
+hosttools/modpost
+__pycache__/
+# media
+*.yuv
+*.nv12
+*.h264
+*.mp4
+*.flv

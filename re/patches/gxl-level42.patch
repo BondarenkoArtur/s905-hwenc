@@ -1,0 +1,19 @@
+# AMRISC source patch (apply with re/tools/fwpatch.py apply BLOB THIS.patch -o OUT.bin)
+# Base: h264_enc_mc_gxl.bin
+# Base-sha256: 9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684
+# Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
+# Result-sha256: 589cf51729dddeef07fdda83a61e1f9f1cc3fefcba4de12011b38c0cea20292f
+# Result-words-used: 2604 of 4096
+# Description: SPS level_idc 40 -> 42 (RE2 idea 6). One word, @133.
+# Description: Predicted: ffprobe reports level 42; decoded pictures identical to stock.
+--- a/h264_enc_mc_gxl.s
++++ b/h264_enc_mc_gxl.s
+@@ -168,7 +168,7 @@
+         mtsp    VLC_PUSH_STREAM, r8              ; @130
+         movi    r8, #0x8000                      ; @131
+         mtsp    VLC_PUSH_STREAM, r8              ; @132
+-        movi    r8, #0x8280                      ; @133
++        movi    r8, #0x82a0                      ; @133 level_idc 42 (was 0x8280 = 40)
+         mtsp    VLC_PUSH_STREAM, r8              ; @134
+         call    L85                              ; @135
+         mtspi   VLC_ELEMENT_DATA, #0x00          ; @136

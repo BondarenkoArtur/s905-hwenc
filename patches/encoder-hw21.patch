@@ -1,0 +1,245 @@
+diff --git a/kmod/amvenc.c b/kmod/amvenc.c
+index c58ff6b..4fece7b 100644
+--- a/kmod/amvenc.c
++++ b/kmod/amvenc.c
+@@ -127,6 +127,7 @@ static struct {
+ 	int irq;
+ 	struct platform_device *pdev;
+ 	struct miscdevice misc;
++	struct regmap *hhi_rm;	/* HW21: HHI syscon, shares CCF's lock */
+ 	struct mutex lock;
+ 	bool open;
+ 	bool hw_on;
+@@ -142,6 +143,25 @@ static inline u32 dos_rd(u32 reg) { return readl(g.dos + (reg << 2)); }
+ static inline void dos_wr(u32 reg, u32 val) { writel(val, g.dos + (reg << 2)); }
+ static inline u32 hhi_rd(u32 reg) { return readl(g.hhi + ((reg & 0xff) << 2)); }
+ static inline void hhi_wr(u32 reg, u32 val) { writel(val, g.hhi + ((reg & 0xff) << 2)); }
++
++/*
++ * HW21: HHI_VDEC_CLK_CNTL (byte offset 0x1e0) is shared with the clock
++ * framework: the encoder owns the HCODEC bits [26:16], CCF owns VDEC's divider
++ * / gate / mux in [15:0]. The vendor macros did a non-atomic read-modify-write
++ * over a private ioremap, which can lose a concurrent CCF update of the low
++ * bits. Route the encoder's updates through the HHI syscon regmap so they take
++ * the same lock CCF takes. Only HHI_VDEC_CLK_CNTL is ever touched here. Falls
++ * back to the ioremap RMW if the syscon is unavailable.
++ */
++#define HHI_VDEC_CLK_CNTL_OFF	0x1e0
++static void hhi_clk_rmw(u32 mask, u32 val)
++{
++	if (g.hhi_rm)
++		regmap_update_bits(g.hhi_rm, HHI_VDEC_CLK_CNTL_OFF, mask, val & mask);
++	else
++		hhi_wr(HHI_VDEC_CLK_CNTL,
++		       (hhi_rd(HHI_VDEC_CLK_CNTL) & ~mask) | (val & mask));
++}
+ static inline u32 ao_rd(u32 off)
+ {
+ 	u32 v = 0;
+@@ -150,22 +170,82 @@ static inline u32 ao_rd(u32 off)
+ 	return v;
+ }
+ static inline void ao_wr(u32 off, u32 val) { regmap_write(g.ao, off, val); }
++/* HW21b: AO power/isolation fields shared with meson_vdec: update only our bits
++ * under the AO syscon regmap lock, which meson_vdec's regmap_update_bits() also
++ * takes.
++ */
++static inline void ao_rmw(u32 off, u32 mask, u32 val)
++{
++	regmap_update_bits(g.ao, off, mask, val & mask);
++}
++
++/*
++ * HW21b: DOS_GCLK_EN0 and DOS_GEN_CTRL0 carry VDEC and HCODEC fields. Our
++ * replacement meson_vdec exports amvdec_shared_dos_lock and does its RMW of
++ * those two registers under it; take the same lock here. symbol_get() is a
++ * soft reference: no load-order or module dependency, and the decoder module
++ * cannot unload while we hold it. With the stock meson_vdec (whole-word writes,
++ * no such symbol) fall back to a private lock: that case stays unserialized
++ * against the decoder, which only a replaced decoder can fix.
++ */
++extern spinlock_t amvdec_shared_dos_lock;
++static DEFINE_SPINLOCK(enc_dos_fallback_lock);
++static unsigned int shared_dos_locked, shared_dos_fallback;
++module_param(shared_dos_locked, uint, 0444);
++module_param(shared_dos_fallback, uint, 0444);
++static void shared_dos_rmw(u32 reg, u32 mask, u32 val)
++{
++	spinlock_t *l = symbol_get(amvdec_shared_dos_lock);
++	unsigned long flags;
++
++	if (l)
++		shared_dos_locked++;
++	else
++		shared_dos_fallback++;
++	spin_lock_irqsave(l ? l : &enc_dos_fallback_lock, flags);
++	dos_wr(reg, (dos_rd(reg) & ~mask) | (val & mask));
++	spin_unlock_irqrestore(l ? l : &enc_dos_fallback_lock, flags);
++	if (l)
++		symbol_put(amvdec_shared_dos_lock);
++}
++
++/* HW21: Phase C shared-register snapshot. Only safe once the DOS block is
++ * clocked (after avc_poweron), so callers dump after the HCODEC is up. Shows
++ * the four controls the VDEC decoder and HCODEC encoder share.
++ */
++static unsigned int shared_dump;
++module_param(shared_dump, uint, 0644);
++MODULE_PARM_DESC(shared_dump, "HW21: dump the 4 shared DOS/AO/HHI regs at encoder start");
++static void amvenc_dump_shared(const char *when)
++{
++	if (!shared_dump)
++		return;
++	pr_info("amvenc: shared %s: DOS_GCLK_EN0=%08x DOS_GEN_CTRL0=%08x AO_PWR_ISO0=%08x HHI_VDEC_CLK_CNTL=%08x\n",
++		when, dos_rd(DOS_GCLK_EN0), dos_rd(DOS_GEN_CTRL0),
++		ao_rd(AO_RTI_GEN_PWR_ISO0), hhi_rd(HHI_VDEC_CLK_CNTL));
++}
+ 
+ #define READ_HREG(r)		dos_rd(r)
+ #define WRITE_HREG(r, v)	dos_wr(r, v)
+ #define READ_VREG(r)		dos_rd(r)
+ #define WRITE_VREG(r, v)	dos_wr(r, v)
+ #define READ_HHI_REG(r)		hhi_rd(r)
+-#define WRITE_HHI_REG(r, v)	hhi_wr(r, v)
++/* HW21: only ever used for HHI_VDEC_CLK_CNTL; write the HCODEC fields atomically
++ * under the CCF regmap lock and preserve everything else. HW21b: only [26:16]
++ * (mux [26:25], gate [24], divider [22:16]); bits [31:27] are not ours (the
++ * vendor macro wrote them 0), and [15:0] belong to CCF's VDEC_1 clock.
++ */
++#define WRITE_HHI_REG(r, v)	hhi_clk_rmw(GENMASK(26, 16), (v))
+ #define READ_AOREG(r)		ao_rd(r)
+ #define WRITE_AOREG(r, v)	ao_wr(r, v)
+ #define BITS_MASK(len)		((len) >= 32 ? 0xffffffffU : ((1U << (len)) - 1))
+ #define WRITE_VREG_BITS(r, val, start, len) \
+ 	dos_wr(r, (dos_rd(r) & ~(BITS_MASK(len) << (start))) | \
+ 	       (((u32)(val) & BITS_MASK(len)) << (start)))
++/* HW21: via the HHI syscon regmap (only used for HHI_VDEC_CLK_CNTL) */
+ #define WRITE_HHI_REG_BITS(r, val, start, len) \
+-	hhi_wr(r, (hhi_rd(r) & ~(BITS_MASK(len) << (start))) | \
+-	       (((u32)(val) & BITS_MASK(len)) << (start)))
++	hhi_clk_rmw(BITS_MASK(len) << (start), \
++		    ((u32)(val) & BITS_MASK(len)) << (start))
+ 
+ /* vendor canvas API -> mainline meson-canvas */
+ #define CANVAS_ADDR_NOWRAP	MESON_CANVAS_WRAP_NONE
+@@ -998,6 +1078,15 @@ static int __init amvenc_init(void)
+ 		ret = PTR_ERR(g.ao);
+ 		goto unmap;
+ 	}
++	/* HW21: HHI syscon regmap for atomic HHI_VDEC_CLK_CNTL updates shared
++	 * with the clock framework. Optional: fall back to the ioremap RMW.
++	 */
++	g.hhi_rm = syscon_regmap_lookup_by_compatible("amlogic,meson-gx-hhi-sysctrl");
++	if (IS_ERR(g.hhi_rm)) {
++		pr_warn("amvenc: no HHI syscon (%ld), using ioremap RMW\n",
++			PTR_ERR(g.hhi_rm));
++		g.hhi_rm = NULL;
++	}
+ 	g.dos_clk = of_clk_get_by_name(vdec_np, "dos");
+ 	if (IS_ERR(g.dos_clk)) {
+ 		ret = PTR_ERR(g.dos_clk);
+diff --git a/kmod/vendor_encoder.h b/kmod/vendor_encoder.h
+index 6f5a142..51a62a3 100644
+--- a/kmod/vendor_encoder.h
++++ b/kmod/vendor_encoder.h
+@@ -85,12 +85,12 @@
+ 			HDEC_L5(); \
+ 		else if (level == 6)  \
+ 			HDEC_L6(); \
+-		WRITE_VREG_BITS(DOS_GCLK_EN0, 0x7fff, 12, 15); \
++		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0x7fff << 12); /* HW21b */ \
+ 	} while (0)
+ 
+ #define hvdec_clock_disable() \
+ 	do { \
+-		WRITE_VREG_BITS(DOS_GCLK_EN0, 0, 12, 15); \
++		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0); /* HW21b */ \
+ 		WRITE_HHI_REG_BITS(HHI_VDEC_CLK_CNTL,  0, 24, 1); \
+ 	} while (0)
+ 
+diff --git a/kmod/vendor_encoder.inc b/kmod/vendor_encoder.inc
+index 03aa049..7dbac84 100644
+--- a/kmod/vendor_encoder.inc
++++ b/kmod/vendor_encoder.inc
+@@ -2058,13 +2058,11 @@ static s32 avc_poweron(u32 clock)
+ 
+ 	spin_lock_irqsave(&lock, flags);
+ 
+-	WRITE_AOREG(AO_RTI_PWR_CNTL_REG0,
+-		(READ_AOREG(AO_RTI_PWR_CNTL_REG0) & (~0x18)));
++	ao_rmw(AO_RTI_PWR_CNTL_REG0, 0x18, 0);	/* HW21b: regmap_update_bits */
+ 	udelay(10);
+ 	/* Powerup HCODEC */
+ 	/* [1:0] HCODEC */
+-	WRITE_AOREG(AO_RTI_GEN_PWR_SLEEP0,
+-		(READ_AOREG(AO_RTI_GEN_PWR_SLEEP0) & (~0x3)));
++	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0);	/* HW21b: HCODEC [1:0] only */
+ 	udelay(10);
+ 
+ 	WRITE_VREG(DOS_SW_RESET1, 0xffffffff);
+@@ -2077,14 +2075,14 @@ static s32 avc_poweron(u32 clock)
+ 	WRITE_VREG(DOS_MEM_PD_HCODEC, 0x0);
+ 
+ 	/* Remove HCODEC ISO */
+-	WRITE_AOREG(AO_RTI_GEN_PWR_ISO0,
+-		(READ_AOREG(AO_RTI_GEN_PWR_ISO0) & (~0x30)));
++	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0);	/* HW21b: HCODEC [5:4] only */
+ 	udelay(10);
+ 	/* Disable auto-clock gate */
+-	WRITE_VREG(DOS_GEN_CTRL0,
+-		(READ_VREG(DOS_GEN_CTRL0) | 0x1));
+-	WRITE_VREG(DOS_GEN_CTRL0,
+-		(READ_VREG(DOS_GEN_CTRL0) & 0xFFFFFFFE));
++	/* HW21b: pulse bit 0 only, under the DOS lock shared with meson_vdec
++	 * (which owns [2:1], vififo_vbuf_rp_sel)
++	 */
++	shared_dos_rmw(DOS_GEN_CTRL0, 0x1, 0x1);
++	shared_dos_rmw(DOS_GEN_CTRL0, 0x1, 0x0);
+ 
+ 	spin_unlock_irqrestore(&lock, flags);
+ 
+@@ -2099,8 +2097,7 @@ static s32 avc_poweroff(void)
+ 	spin_lock_irqsave(&lock, flags);
+ 
+ 	/* enable HCODEC isolation */
+-	WRITE_AOREG(AO_RTI_GEN_PWR_ISO0,
+-		READ_AOREG(AO_RTI_GEN_PWR_ISO0) | 0x30);
++	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0x30);	/* HW21b */
+ 	/* power off HCODEC memories */
+ 	WRITE_VREG(DOS_MEM_PD_HCODEC, 0xffffffffUL);
+ 
+@@ -2108,8 +2105,7 @@ static s32 avc_poweroff(void)
+ 	hvdec_clock_disable();
+ 
+ 	/* HCODEC power off */
+-	WRITE_AOREG(AO_RTI_GEN_PWR_SLEEP0,
+-		READ_AOREG(AO_RTI_GEN_PWR_SLEEP0) | 0x3);
++	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0x3);	/* HW21b */
+ 
+ 	spin_unlock_irqrestore(&lock, flags);
+ 
+diff --git a/v4l2/amvenc_v4l2.c b/v4l2/amvenc_v4l2.c
+index 36cc040..54093be 100644
+--- a/v4l2/amvenc_v4l2.c
++++ b/v4l2/amvenc_v4l2.c
+@@ -355,6 +355,7 @@ static int amvl_start_hw(struct amvl_ctx *ctx)
+ 		return r;
+ 	}
+ 	g.hw_on = true;
++	amvenc_dump_shared("after encoder poweron");	/* HW21 Phase C */
+ 
+ 	cmd[2] = v4l2_ctrl_g_ctrl(ctx->qp_i);
+ 	if (convert_request(wq, cmd))
+@@ -502,9 +503,10 @@ static long amvl_encode(struct amvl_ctx *ctx, struct vb2_buffer *vb, int slot, b
+ 	/*
+ 	 * meson_vdec rewrites DOS_GCLK_EN0 as a whole, which clears the
+ 	 * HCODEC gates (devkeviny README); re-assert them, as avc_k_frame()
+-	 * there does. Idempotent.
++	 * there does. Idempotent. HW21b: under the DOS lock shared with our
++	 * meson_vdec (stock meson_vdec still rewrites the word unserialized).
+ 	 */
+-	WRITE_VREG_BITS(DOS_GCLK_EN0, 0x7fff, 12, 15);
++	shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0x7fff << 12);
+ 	amvl_run(wq);
+ 	st = wq->hw_status;
+ 	/* this ucode reports IDR_DONE for P frames too */

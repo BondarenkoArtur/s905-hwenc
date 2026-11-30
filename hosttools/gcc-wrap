@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# gcc 12 wrapper for building modules against the gcc-15-built ophub kernel:
+# swap the one flag gcc 12 lacks for its older equivalent.
+args=()
+for a in "$@"; do
+  case "$a" in
+    -fmin-function-alignment=*) args+=("-falign-functions=${a#*=}") ;;
+    *) args+=("$a") ;;
+  esac
+done
+exec gcc "${args[@]}"

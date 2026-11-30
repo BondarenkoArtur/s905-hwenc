@@ -1,0 +1,19 @@
+# AMRISC source patch (apply with re/tools/fwpatch.py apply BLOB THIS.patch -o OUT.bin)
+# Base: h264_enc_mc_gxl.bin
+# Base-sha256: 9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684
+# Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
+# Result-sha256: fddd40daad39e4d48e3ee4c557bf4593eda82819f21e56b4fdc46e295b790fff
+# Result-words-used: 2604 of 4096
+# Description: HW15 Diagnostic: no QDCT/VLC throttle. The QDCT ISR writes QDCT_TOP_CONTROL directly, as ucode A does;
+# Description: HENC_SCRATCH_M is never set, so the main-loop apply (@49) is dead. One word changed (@1912).
+--- a/h264_enc_mc_gxl.s
++++ b/h264_enc_mc_gxl.s
+@@ -2103,7 +2103,7 @@
+         st      r8, LMEM[0x010=qdct_slice_mb_cnt] ; @1910
+ L1911:    ; <- beq@1901, bne@1903
+         bset    r10, r10, #31                    ; @1911
+-        mtsp    HENC_SCRATCH_M, r10              ; @1912
++        mtsp    QDCT_TOP_CONTROL, r10            ; @1912 hw15: no throttle (as ucode A)
+ L1913:    ; <- jmp@1856
+         mfsp    r8, QDCT_INT_STATUS              ; @1913
+         bnz     r8, #4, L1917                    ; @1914

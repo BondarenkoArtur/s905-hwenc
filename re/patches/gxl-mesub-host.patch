@@ -1,0 +1,73 @@
+# AMRISC source patch (apply with re/tools/fwpatch.py apply BLOB THIS.patch -o OUT.bin)
+# Base: h264_enc_mc_gxl.bin
+# Base-sha256: 9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684
+# Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
+# Result-sha256: c3c498d11b790c6e02bf7a8a2c9d15d01a0397db9ad2b24f9951c96966f80830
+# Result-words-used: 2604 of 4096
+# Description: The 7 mtsp ME_SUB_* at @627..@685 become nop, so host writes (amvenc ovr_reg) survive P picture start.
+# Description: The host MUST then write all 7 registers before every frame; stock values are in ASM-REPORT.md.
+--- a/h264_enc_mc_gxl.s
++++ b/h264_enc_mc_gxl.s
+@@ -686,7 +686,7 @@
+         ins     r8[13+:1], r9                    ; @624
+         movi    r9, #0x0001                      ; @625
+         ins     r8[14+:5], r9                    ; @626
+-        mtsp    ME_SUB_MERGE_CTL, r8             ; @627
++        nop                                      ; @627 was mtsp ME_SUB_MERGE_CTL, r8 (host owns it)
+         movi    r8, #0x000e                      ; @628
+         movi    r9, #0x0012                      ; @629
+         ins     r8[8+:8], r9                     ; @630
+@@ -698,7 +698,7 @@
+         ins     r8[24+:4], r9                    ; @636
+         movi    r9, #0x0002                      ; @637
+         ins     r8[24+:4], r9                    ; @638
+-        mtsp    ME_SUB_REF_MV_CTL, r8            ; @639
++        nop                                      ; @639 was mtsp ME_SUB_REF_MV_CTL, r8 (host owns it)
+         movi    r8, #0x0000                      ; @640
+         movi    r9, #0x0000                      ; @641
+         ins     r8[8+:8], r9                     ; @642
+@@ -706,7 +706,7 @@
+         ins     r8[16+:8], r9                    ; @644
+         movi    r9, #0x0050                      ; @645
+         ins     r8[24+:8], r9                    ; @646
+-        mtsp    ME_SUB_ANY_WEIGHT_SAD, r8        ; @647
++        nop                                      ; @647 was mtsp ME_SUB_ANY_WEIGHT_SAD, r8 (host owns it)
+         movi    r8, #0x0040                      ; @648
+         movi    r9, #0x0000                      ; @649
+         ins     r8[8+:8], r9                     ; @650
+@@ -714,7 +714,7 @@
+         ins     r8[16+:8], r9                    ; @652
+         movi    r9, #0x00c0                      ; @653
+         ins     r8[24+:8], r9                    ; @654
+-        mtsp    ME_SUB_FIX_SAD, r8               ; @655
++        nop                                      ; @655 was mtsp ME_SUB_FIX_SAD, r8 (host owns it)
+         movi    r8, #0x0018                      ; @656
+         movi    r9, #0x0050                      ; @657
+         ins     r8[8+:8], r9                     ; @658
+@@ -722,7 +722,7 @@
+         ins     r8[16+:8], r9                    ; @660
+         movi    r9, #0x0060                      ; @661
+         ins     r8[24+:8], r9                    ; @662
+-        mtsp    ME_SUB_FIX_MIN_SAD, r8           ; @663
++        nop                                      ; @663 was mtsp ME_SUB_FIX_MIN_SAD, r8 (host owns it)
+         movi    r8, #0x0003                      ; @664
+         movi    r9, #0x0060                      ; @665
+         ins     r8[4+:12], r9                    ; @666
+@@ -732,7 +732,7 @@
+         ins     r8[23+:1], r9                    ; @670
+         movi    r9, #0x0030                      ; @671
+         ins     r8[24+:8], r9                    ; @672
+-        mtsp    ME_SUB_SNAP_GLITCH, r8           ; @673
++        nop                                      ; @673 was mtsp ME_SUB_SNAP_GLITCH, r8 (host owns it)
+         movi    r8, #0x0003                      ; @674
+         movi    r9, #0x0000                      ; @675
+         ins     r8[3+:1], r9                     ; @676
+@@ -744,7 +744,7 @@
+         ins     r8[8+:12], r9                    ; @682
+         movi    r9, #0x0070                      ; @683
+         ins     r8[20+:12], r9                   ; @684
+-        mtsp    ME_SUB_ACT_CTL, r8               ; @685
++        nop                                      ; @685 was mtsp ME_SUB_ACT_CTL, r8 (host owns it)
+         mfsp    r9, VLC_PIC_SIZE                 ; @686
+         ext     r8, r9, 0, 16                    ; @687
+         addi    r8, r8, #15                      ; @688

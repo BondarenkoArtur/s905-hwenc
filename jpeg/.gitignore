@@ -1,0 +1,12 @@
+tmp/
+firmware/
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+modules.order
+Module.symvers
+.*.cmd
+/hjpeg
+/tjref

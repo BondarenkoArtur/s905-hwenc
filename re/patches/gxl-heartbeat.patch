@@ -1,0 +1,39 @@
+# AMRISC source patch (apply with re/tools/fwpatch.py apply BLOB THIS.patch -o OUT.bin)
+# Base: h264_enc_mc_gxl.bin
+# Base-sha256: 9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684
+# Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
+# Result-sha256: 421cc00ae7bd9865dea7ccfb238f05f8e1a530a340078bcc4e01502686d63132
+# Result-words-used: 2612 of 4096
+# Description: Heartbeat counters: DEBUG_REG (HENC_SCRATCH_2) += 1 per VLC MB-done ISR, HENC_SCRATCH_N += 1 per QDCT ISR, both cleared at picture start.
+# Description: 8 inserted words (program 2605 -> 2613 words); uses r3/r4, which no other code in this ucode touches.
+--- a/h264_enc_mc_gxl.s
++++ b/h264_enc_mc_gxl.s
+@@ -1097,6 +1097,9 @@
+ ;
+ ; ==== 1007: isr_mb_done: RC bookkeeping, MB bits, then jmpr r6
+ L1007:    ; <- jmp@34
++        mfsp    r4, HENC_SCRATCH_2               ; heartbeat: DEBUG_REG = VLC MBs done this picture
++        addi    r4, r4, #1
++        mtsp    HENC_SCRATCH_2, r4
+         mfsp    r9, HENC_SCRATCH_H               ; @1007
+         ld      r10, LMEM[0x034=cbr_region_target] ; @1008
+         add     r10, r9, r10                     ; @1009
+@@ -2029,6 +2032,9 @@
+ ;
+ ; ==== 1852: isr_qdct: Q_QUANT_CONTROL=1, jmpr r7
+ L1852:    ; <- jmp@38
++        mfsp    r3, HENC_SCRATCH_N               ; heartbeat: SCRATCH_N = QDCT interrupts this picture
++        addi    r3, r3, #1
++        mtsp    HENC_SCRATCH_N, r3
+         mtspi   Q_QUANT_CONTROL, #0x01           ; @1852
+         jmpr    r7                               ; @1853
+         mfsp    r8, QDCT_INT_STATUS              ; @1854
+@@ -2868,6 +2874,8 @@
+         jmp     L2569                            ; @2596
+         mtspi   ASSIST_MBOX2_IRQ_REG, #0x01      ; @2597
+ L2598:    ; <- beq@2581, beq@2582
++        mtspi   HENC_SCRATCH_2, #0x00            ; heartbeat: clear both counters at picture start
++        mtspi   HENC_SCRATCH_N, #0x00
+         movi    r0, #0x0001                      ; @2598
+         st      r0, LMEM[0x036=pic_active]       ; @2599
+         call    L2253                            ; @2600

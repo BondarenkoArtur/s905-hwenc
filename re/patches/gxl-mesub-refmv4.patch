@@ -1,0 +1,19 @@
+# AMRISC source patch (apply with re/tools/fwpatch.py apply BLOB THIS.patch -o OUT.bin)
+# Base: h264_enc_mc_gxl.bin
+# Base-sha256: 9a2a1e62a81fb60f9762f40d07e2e409546cb4e359d6dfec51d4686c2ff26684
+# Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
+# Result-sha256: ab28734f20e95457ff4f95162f49edb5b9cc08b7802ed3287256bb73c4917c11
+# Result-words-used: 2604 of 4096
+# Description: ME_SUB_REF_MV_CTL[27:24] 2 -> 4 (RE2 idea 5). One word, @637; @635 already inserted 4 and @637 overwrote it.
+# Description: Register value 0x0235120e -> 0x0435120e. Effect on ME unknown (HYPOTHESIS: more reference-MV candidates).
+--- a/h264_enc_mc_gxl.s
++++ b/h264_enc_mc_gxl.s
+@@ -696,7 +696,7 @@
+         ins     r8[20+:4], r9                    ; @634
+         movi    r9, #0x0004                      ; @635
+         ins     r8[24+:4], r9                    ; @636
+-        movi    r9, #0x0002                      ; @637
++        movi    r9, #0x0004                      ; @637 REF_MV_CTL[27:24] 4 (was 2)
+         ins     r8[24+:4], r9                    ; @638
+         mtsp    ME_SUB_REF_MV_CTL, r8            ; @639
+         movi    r8, #0x0000                      ; @640
