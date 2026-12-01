@@ -83,7 +83,7 @@ sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -q 28 -g 30           # con
 sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -b 4500 -r 30 -g 60 -X # CBR 4.5 Mbit/s
 ffmpeg -i src -f rawvideo -pix_fmt nv12 - \
   | sudo tool/henc -W 1280 -H 720 -i - -o - -b 6000 -r 30 -g 60 -p -X \
-  | ffmpeg -f h264 -framerate 30 -i - -c copy -f flv out.flv                # live-style pipe
+  | ffmpeg -f h264 -r 30 -i - -c copy -f flv out.flv                        # live-style pipe
 sudo rmmod amvenc</code></pre>
 
 <h2 id="henc">henc options</h2>
@@ -131,10 +131,12 @@ full CS:GO 1080p clip
 
 <h2 id="stream">Live stream</h2>
 <p>The encoder side of the 60-minute 720p30 test in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a>, with the module loaded with
-the tuned settings above. Replace <code>&lt;rtmp-url&gt;</code> with your server.</p>
+the tuned settings above, and with input <code>-r 30</code> in place of the <code>-framerate 30</code> that ran there, which
+keeps the timestamps exact (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM-TIMESTAMPS.md" target="_blank" rel="noopener noreferrer">STREAM-TIMESTAMPS.md</a>). Replace
+<code>&lt;rtmp-url&gt;</code> with your server.</p>
 <pre><code>sudo tool/henc -W 1280 -H 720 -i clip.nv12 -L 100000 -n 108000 -o - \
      -b 6000 -r 30 -g 60 -T 1 -Q 18:46 -X -p 2&gt; henc.err \
-  | ffmpeg -hide_banner -v warning -probesize 32768 -analyzeduration 0 -f h264 -framerate 30 -i - -c copy \
+  | ffmpeg -hide_banner -v warning -probesize 32768 -analyzeduration 0 -f h264 -r 30 -i - -c copy \
      -f flv '&lt;rtmp-url&gt;' 2&gt; ffmpeg.err</code></pre>
 <p>The small probe (<code>-probesize 32768 -analyzeduration 0</code>) stops ffmpeg from holding about 4 s of frames
 and sending them in one burst.</p>
@@ -198,8 +200,8 @@ back. <code>fwpatch.py make</code> writes a new patch from an edited source file
 
 <h2 id="decoder">Patched decoder</h2>
 <p><code>dec/</code> holds the board kernel's own <code>meson_vdec</code> staging decoder source with the fixes described
-in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a> and <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a>;
-<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/patches/decoder-hw21.patch" target="_blank" rel="noopener noreferrer">patches/decoder-hw21.patch</a> is the whole change as one diff. Build and load
+in <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-RACE-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-RACE-FIX.md</a> and <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-STREAMOFF-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-STREAMOFF-FIX.md</a>;
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/patches/decoder-stability.patch" target="_blank" rel="noopener noreferrer">patches/decoder-stability.patch</a> is the whole change as one diff. Build and load
 by hand, only after the stock module is gone (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/dec/README.md" target="_blank" rel="noopener noreferrer">dec/README.md</a>):</p>
 <pre><code>bash dec/build.sh                   # needs hosttools/modpost, see Build</code></pre>
 <p class="note"><strong>The next line replaces the running video decoder</strong> with experimental code that can

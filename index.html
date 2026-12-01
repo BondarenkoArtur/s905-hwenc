@@ -68,7 +68,8 @@ Other GXL chips (S905X, S905W, S905D) use the same block but have not been teste
 1920x1088.</li>
 <li>Constant QP, or a frame-level CBR rate control with a 1-second VBV (<code>henc -b</code>).</li>
 <li>Optional SPS rewrite on the host (<code>henc -X</code>): Constrained Baseline flags, level 4.2 when needed, and a VUI
-with frame timing, so <code>-c copy</code> into MP4 or FLV gets correct timestamps.</li>
+with frame timing, so <code>-c copy</code> into MP4 or FLV gets the right frame rate. For exact packet timestamps over
+long runs, give ffmpeg the input option <code>-r 30</code> (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM-TIMESTAMPS.md" target="_blank" rel="noopener noreferrer">STREAM-TIMESTAMPS.md</a>).</li>
 <li>Multi-slice pictures (<code>henc -y ROWS</code>).</li>
 <li>Packed RGB input (<code>henc -f rgb24</code> or <code>-f rgba</code>), converted by the hardware with BT.601,
 limited range. This saves CPU only when the source is RGB already.</li>
@@ -102,7 +103,7 @@ quality and speed (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/m
 
 <h2 id="results">Key results</h2>
 <p>All numbers were measured on the S905L board. Test material is the Xiph "Twitch" game clips: CS:GO (fast motion)
-and Hearthstone (mostly static UI). VMAF v0.6.1 was computed on another machine against the decoded source.</p>
+and Hearthstone (mostly static UI). VMAF v0.6.1 was computed off the device against the decoded source.</p>
 
 <h3>Hardware encoder and x264 on the same board</h3>
 <div class="table"><table>
@@ -176,20 +177,22 @@ ffmpeg <code>-c copy -f flv</code> to an RTMP server (<a href="https://github.co
 <thead><tr><th>measure</th><th>result</th></tr></thead>
 <tbody>
 <tr><td>frames received</td><td>108,000 of 108,000, each checked by size and order</td></tr>
-<tr><td>bitrate at the receiving side</td><td>average 6,000 kbit/s; 10-second windows 5,963-6,029</td></tr>
+<tr><td>bitrate at the RTMP reader</td><td>average 6,000 kbit/s; 10-second windows 5,963-6,029</td></tr>
 <tr><td>encoder lag behind the wall clock</td><td>median 15.3 ms; after start-up never more than 39.0 ms</td></tr>
 <tr><td>time inside the encoder</td><td>median 12.80 ms per frame (about 2.6x real-time headroom)</td></tr>
 <tr><td>decoder errors, encoder timeouts, reconnects</td><td>0, 0, 0</td></tr>
 <tr><td>VMAF (three 20 s windows: start, middle, end)</td><td>88.41, 87.18, 87.15</td></tr>
 <tr><td>CPU (henc + ffmpeg)</td><td>52.8% of one core (the board has 4)</td></tr>
 <tr><td>SoC temperature</td><td>55-58 °C, flat</td></tr>
-<tr><td>timestamps</td><td>10 ppm short: 35.7 ms behind the frame count after one hour</td></tr>
+<tr><td>timestamps</td><td>10 ppm short: 35.7 ms behind the frame count after one hour. Fixed with input <code>-r 30</code>
+instead of <code>-framerate 30</code>: in a second 60-minute stream every timestamp was the exact time rounded to the
+millisecond (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM-TIMESTAMPS.md" target="_blank" rel="noopener noreferrer">STREAM-TIMESTAMPS.md</a>)</td></tr>
 </tbody>
 </table></div>
 <p>A public internet upload (Twitch, YouTube) was not tested.</p>
 <figure>
-<img src="charts/stream60.svg" width="760" height="400" alt="Two panels over 60 minutes of video. Top: bitrate at the receiving side. The 10-second windows stay between 5963 and 6029 kbit/s and the 1-second windows stay between 5469 and 6562 kbit/s. Bottom: the encoder's largest lag behind the wall clock in each 10 seconds stays between 18 and 28 ms after a start-up value of 1429 ms.">
-<figcaption>The 60-minute stream: 1-second and 10-second bitrate windows measured at the receiving side, and the
+<img src="charts/stream60.svg" width="760" height="400" alt="Two panels over 60 minutes of video. Top: bitrate at the RTMP reader. The 10-second windows stay between 5963 and 6029 kbit/s and the 1-second windows stay between 5469 and 6562 kbit/s. Bottom: the encoder's largest lag behind the wall clock in each 10 seconds stays between 18 and 28 ms after a start-up value of 1429 ms.">
+<figcaption>The 60-minute stream: 1-second and 10-second bitrate windows measured at the RTMP reader, and the
 encoder's lag behind the wall clock from its per-frame log. The start-up lag is off the scale and labelled. Data:
 <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a>; plotted values: <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/data/charts/stream60.csv" target="_blank" rel="noopener noreferrer">data/charts/stream60.csv</a>.</figcaption>
 </figure>
@@ -253,8 +256,8 @@ ffmpeg, including a 6000-frame 1080p run with byte-repeatable output.</p>
 <h3>Decoder fixes</h3>
 <p>Opening the encoder after a hardware decode made the idle decoder raise its own mailbox interrupt, and the upstream
 <code>vdec_isr()</code> dereferenced a NULL session: an oops on every try (2 of 2) and a rebooting board. Results with
-the fixed decoder (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a>,
-<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a>):</p>
+the fixed decoder (<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a>, <a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-RACE-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-RACE-FIX.md</a>,
+<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-STREAMOFF-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-STREAMOFF-FIX.md</a>):</p>
 <div class="table"><table>
 <thead><tr><th>test</th><th>result</th></tr></thead>
 <tbody>
@@ -356,7 +359,9 @@ written but DKMS was not tested.</li>
 out. Use 1080p30 only for slow or static content.</li>
 <li>A public internet upload (Twitch, YouTube) was not tested. The 60-minute stream used a loop from RAM, with no
 capture device and no audio. Glass-to-glass latency was not measured.</li>
-<li>The stream's timestamps run 10 ppm short (35.7 ms over an hour). Decoders do not mind; a strict ingest might.</li>
+<li>ffmpeg 5.1 times a raw H.264 input with whole microseconds per frame, so with input <code>-framerate 30</code> the
+stream's timestamps run 10 ppm short (35.7 ms over an hour). Use input <code>-r 30</code>, which keeps them exact
+(<a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM-TIMESTAMPS.md" target="_blank" rel="noopener noreferrer">STREAM-TIMESTAMPS.md</a>). Only ffmpeg 5.1.9 was tested.</li>
 <li>One HCODEC module at a time: <code>amvenc</code>, <code>amvenc_v4l2</code> and <code>amvjpeg</code> refuse to
 load or open while another is loaded. Concurrent JPEG encode and hardware decode is untested.</li>
 <li>The modules write the HCODEC clock register directly, behind the clock framework. <code>amvenc</code> allocates a
@@ -390,7 +395,7 @@ vendor parts keep their Amlogic notices.</td></tr>
 <tr><td>0BSD</td><td><code>re/tools/</code>, <code>firmware/fetch-and-verify.py</code></td></tr>
 <tr><td>0BSD and CC-BY-SA-4.0</td><td><code>re/ext/amlogic-video-codec-re/</code> by Forest Crossman: the software
 under 0BSD, the notes and README under CC-BY-SA-4.0</td></tr>
-<tr><td>as the patched file</td><td><code>patches/decoder-hw21.patch</code>, <code>patches/encoder-hw21.patch</code></td></tr>
+<tr><td>as the patched file</td><td><code>patches/decoder-stability.patch</code>, <code>patches/encoder-shared-registers.patch</code></td></tr>
 <tr><td>GPL-2.0-or-later, Amlogic context unlicensed</td><td><code>re/patches/</code>: our headers and added lines are
 GPL-2.0-or-later; the context lines are disassembled Amlogic firmware, which no licence here covers</td></tr>
 <tr><td>documentation</td><td>each document has the licence of the code it sits with; <code>README.md</code> and the
@@ -419,10 +424,11 @@ is not legal advice.</p>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/V4L2.md" target="_blank" rel="noopener noreferrer">V4L2.md</a></td><td>the V4L2 mem2mem module for ffmpeg <code>h264_v4l2m2m</code></td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/JPEG.md" target="_blank" rel="noopener noreferrer">JPEG.md</a></td><td>the JPEG and MJPEG encoder</td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM.md" target="_blank" rel="noopener noreferrer">STREAM.md</a></td><td>the 60-minute 720p30 RTMP stream</td></tr>
-<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW20.md" target="_blank" rel="noopener noreferrer">HW20.md</a></td><td>ffmpeg hardware decode to hardware encode, and 60 minutes of 1080p through <code>h264_v4l2m2m</code></td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/STREAM-TIMESTAMPS.md" target="_blank" rel="noopener noreferrer">STREAM-TIMESTAMPS.md</a></td><td>exact stream timestamps: the ffmpeg 5.1 cause of the 10 ppm drift, the fix, and the runs that prove it</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODE-ENCODE-SOAK.md" target="_blank" rel="noopener noreferrer">DECODE-ENCODE-SOAK.md</a></td><td>ffmpeg hardware decode to hardware encode, and 60 minutes of 1080p through <code>h264_v4l2m2m</code></td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER.md" target="_blank" rel="noopener noreferrer">DECODER.md</a></td><td>the decoder oops when the encoder opens, and its fixes</td></tr>
-<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21B.md" target="_blank" rel="noopener noreferrer">HW21B.md</a></td><td>decoder teardown, watchdog, shared registers, the stall root cause, and the pass bar</td></tr>
-<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/HW21C.md" target="_blank" rel="noopener noreferrer">HW21C.md</a></td><td>the STREAMOFF deadlock in decoder teardown: reproduced, fixed and retested</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-RACE-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-RACE-FIX.md</a></td><td>decoder teardown, watchdog, shared registers, the stall root cause, and the pass bar</td></tr>
+<tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/DECODER-STREAMOFF-FIX.md" target="_blank" rel="noopener noreferrer">DECODER-STREAMOFF-FIX.md</a></td><td>the STREAMOFF deadlock in decoder teardown: reproduced, fixed and retested</td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/RE-REPORT.md" target="_blank" rel="noopener noreferrer">re/RE-REPORT.md</a></td><td>static analysis of the AMRISC encoder ucode: where the intra/inter decision lives</td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/RE2-REPORT.md" target="_blank" rel="noopener noreferrer">re/RE2-REPORT.md</a></td><td>the instruction set decoded at the operand level, <code>dis1.py</code>, the wait-point map</td></tr>
 <tr><td><a href="https://github.com/BondarenkoArtur/s905-hwenc/blob/main/re/ASM-REPORT.md" target="_blank" rel="noopener noreferrer">re/ASM-REPORT.md</a></td><td>the assembler, the source patch format and the firmware provenance</td></tr>
