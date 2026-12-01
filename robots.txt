@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bondarenkoartur.github.io/s905-hwenc/sitemap.xml
