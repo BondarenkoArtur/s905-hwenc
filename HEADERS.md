@@ -1,4 +1,4 @@
-# HW10: better H.264 stream headers by rewriting the ucode's SPS (2026-11-27)
+# Better H.264 stream headers by rewriting the ucode's SPS (2026-11-27)
 
 ## Result
 
@@ -15,6 +15,13 @@
   25 fps timestamps (40 ms between packets), whatever the real rate. ffmpeg's default decode of
   the 60-frame 720p MP4 gives 51 frames (52 for FLV). With `timing`, packets are 1/fps apart and
   all 60 frames come back.
+- The VUI gives ffmpeg the frame rate; it does not make the packet timestamps exact. In ffmpeg 5.1 a raw
+  H.264 input in stream copy gets its timestamps from a counter that adds whole microseconds per frame
+  (33,333 µs at 30 fps), so FLV timestamps fall behind the frame count by 10 ppm: about 6 ms in
+  10 minutes and 36 ms in an hour (CONFIRMED on the stick; INFERRED the same for MP4). Input `-r 30`
+  (instead of `-framerate 30`) makes ffmpeg compute each timestamp from the frame count, and every FLV
+  timestamp is then the exact time rounded to the millisecond (CONFIRMED on the stick,
+  STREAM-TIMESTAMPS.md).
 - Not run on the stick in this phase (Mac only); the validation procedure is at the end. `henc -X` was later built
   and run on the stick in the 60-minute stream (STREAM.md).
 
@@ -83,12 +90,13 @@ For every case the script checks all of these:
   software and through VideoToolbox (`-hwaccel videotoolbox`, a second, independent SPS parser).
 - `-c copy` to MP4 and to FLV prints no errors. ffprobe on the container shows the right `r_frame_rate`:
   30/1, 60/1, 30000/1001, and 25/1 when there is no timing. Packet spacing matches 1/fps (33.333 ms MP4,
-  33 ms FLV, 33.367 ms at 29.97). Decoded frames are identical to the original.
+  33 ms FLV, 33.367 ms at 29.97). Decoded frames are identical to the original. (60 frames are too few
+  to show the 10 ppm timestamp drift of long runs; see above.)
 
 Other checks:
-- With no options, all 163 stored `.h264` streams in the s905-hwenc, hw3, hw4 and hw9 trees round trip
+- With no options, all 163 stored `.h264` streams from this work's runs (tuning, static analysis, CABAC; most are not published) round trip
   byte-identical. Each SPS is parsed and re-encoded, not skipped. The trees include Main-profile `4d`
-  headers from HW9.
+  headers from the CABAC experiment (CABAC-TEST.md).
 - `-S cb` alone changes exactly one byte, offset 7: `0x00` -> `0xc0`.
 - `-r 60 -S level=auto` at 720p leaves the stream byte-identical, because 3600 MBs x 60 = 216000 fits level 4.0.
   1080p30 also stays at 4.0: 8160 x 30 = 244800 <= 245760.

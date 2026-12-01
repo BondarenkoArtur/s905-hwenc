@@ -4,7 +4,7 @@
 # Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
 # Result-sha256: 10ca8613bcfc9bc4fd5e83f4a437735d8c5fea76cacd4ea78abc3318305d8aca
 # Result-words-used: 2613 of 4096
-# Description: HW15 Throttle invariant unchanged (next QDCT x <= VLC x + 1 at the moment QDCT_TOP_CONTROL is written),
+# Description: Throttle invariant unchanged (next QDCT x <= VLC x + 1 at the moment QDCT_TOP_CONTROL is written),
 # Description: but the QDCT ISR applies the command itself when the test already passes; otherwise it defers
 # Description: to the main loop exactly as stock. Uses r8/r9, the ISR scratch registers. 9 inserted words.
 --- a/h264_enc_mc_gxl.s
@@ -13,14 +13,14 @@
          st      r8, LMEM[0x010=qdct_slice_mb_cnt] ; @1910
  L1911:    ; <- beq@1901, bne@1903
          bset    r10, r10, #31                    ; @1911
-+        ext     r8, r10, 8, 12                   ; hw15: next QDCT mb x (as @49)
++        ext     r8, r10, 8, 12                   ; next QDCT mb x (as @49)
 +        mfsp    r9, VLC_MB_INFO
-+        ext     r9, r9, 4, 12                    ; hw15: VLC mb x (as @50)
-+        addi    r9, r9, #1                       ; hw15: allowed lead (stock @51: 1)
-+        bgt     r8, r9, Lthr_defer               ; hw15: too far ahead: defer, as stock
++        ext     r9, r9, 4, 12                    ; VLC mb x (as @50)
++        addi    r9, r9, #1                       ; allowed lead (stock @51: 1)
++        bgt     r8, r9, Lthr_defer               ; too far ahead: defer, as stock
 +        nop
 +Lthr_go:
-+        mtsp    QDCT_TOP_CONTROL, r10            ; hw15: apply now from the ISR
++        mtsp    QDCT_TOP_CONTROL, r10            ; apply now from the ISR
 +        jmp     L1913
 +        nop
 +Lthr_defer:

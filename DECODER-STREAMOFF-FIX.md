@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
-# HW21c: the STREAMOFF vs parser-work deadlock from the HW21b review, reproduced, fixed and re-gated
+# STREAMOFF deadlock fix: the STREAMOFF vs parser-work deadlock in the source-change race fix, reproduced, fixed and re-gated
 
-Starts from the HW21b result, which an independent review found NO-GO. Stick: the S905L stick, Linux
+Starts from the source-change race fix (DECODER-RACE-FIX.md), whose teardown could deadlock. Stick: the S905L stick, Linux
 6.12.114-ophub, Debian ffmpeg 5.1.9, stock encoder ucode `9a2a1e62…`. Framework sources read: ophub/unifreq
 6.12.114 at `04f592a3` (files under `drivers/media/`).
 
@@ -10,31 +10,31 @@ reasoned, not measured.
 
 ## Verdict
 
-**The review's blocker was real and is fixed. On the HW21b module, an explicit VIDIOC_STREAMOFF deadlocked on the
+**The deadlock was real and is fixed. On the race-fix module, an explicit VIDIOC_STREAMOFF deadlocked on the
 first try once the window was widened; on the fixed module the same test passed 120/120 with every iteration hitting
 the old window, and the gates pass.**
 
-- **Blocker:** STREAMOFF holds `sess->lock` (the m2m `q_lock`); the HW21b teardown then waited in
+- **Blocker:** STREAMOFF holds `sess->lock` (the m2m `q_lock`); the race fix's teardown then waited in
   `cancel_work_sync()` for a parser worker sleeping on that mutex. Reproduced on the stick: both tasks in D state,
   hung-task panic, automatic reboot (§1).
 - **Fix:** no synchronous cancel of the parser work while `sess->lock` is held; the worker re-checks
   `stopping` under the lock; `close()` releases the m2m context under `sess->lock` and waits for the worker after
-  dropping it. HW21b's IRQ and free ordering is unchanged. The lock analysis is rewritten (§2).
+  dropping it. The race fix's IRQ and free ordering is unchanged. The lock analysis is rewritten (§2).
 - **Proof on the fixed module:** STREAMOFF stress (OUTPUT-first, CAPTURE-first, and early STREAMOFF right after
   STREAMON) 120/120 with the delay hook (`stale_passes` +120) and 120/120 without it, 0 hangs, longest STREAMOFF
   265 ms, 0 flagged kernel lines. Gate selftest PASS, exact 100/100, mixed 100/100 (0 #19 in 20 early kills), 10-min
   HW->HW soak 13,360 frames with 0 errors, timeouts or watchdog fires.
-- **Nits 1-3 done** (§3). The #19 A/B was not rerun: the fix touches neither `src_lock` nor the
+- **Watchdog comment and harness corrections done** (§3). The #19 A/B was not rerun: the fix touches neither `src_lock` nor the
   source-change path.
 
-## 1. The blocker
+## 1. The deadlock
 
-The review's finding holds in full (CONFIRMED in the 6.12.114 sources and on the stick):
+The deadlock is real (CONFIRMED in the 6.12.114 sources and on the stick):
 
 - `dec/vdec.c` sets `src_vq->lock = dst_vq->lock = &sess->lock`. `v4l2_m2m_ctx_init()` copies the OUTPUT queue's lock
   into `m2m_ctx->q_lock` (`v4l2-core/v4l2-mem2mem.c:1285`). REQBUFS, QBUF, DQBUF, STREAMON and STREAMOFF are
   `INFO_FL_QUEUE` ioctls (`v4l2-core/v4l2-ioctl.c:2908-2917`), for which `v4l2_ioctl_get_lock()` returns and takes
-  `m2m_ctx->q_lock` (`v4l2-core/v4l2-ioctl.c:3004-3009`). So VIDIOC_STREAMOFF runs with `sess->lock` held. HW21b's comment and `HW21B.md` §2
+  `m2m_ctx->q_lock` (`v4l2-core/v4l2-ioctl.c:3004-3009`). So VIDIOC_STREAMOFF runs with `sess->lock` held. The race fix's comment and `DECODER-RACE-FIX.md` §2
   said the opposite (that it held `core->lock`); that analysis was wrong.
 - STREAMOFF → `v4l2_m2m_streamoff()` → `vb2_streamoff()` → `__vb2_queue_cancel()` → `vdec_stop_streaming()` →
   `vdec_poweroff()` → `cancel_work_sync(&sess->esparser_queue_work)`.
@@ -44,7 +44,7 @@ The review's finding holds in full (CONFIRMED in the 6.12.114 sources and on the
 
 ### Reproduction on the old teardown (CONFIRMED)
 
-Module `2f2f9726…` = the HW21b source plus a test-only parameter `dbg_worker_delay_ms` (default 0) that
+Module `2f2f9726…` = the race-fix source plus a test-only parameter `dbg_worker_delay_ms` (default 0) that
 sleeps in the worker between its `stopping` check and `mutex_lock(&sess->lock)`, to widen the window. This test-only
 parameter is not in the published source. Client
 `soff.c` (a test client, not published): opens the decoder, queues 8 OUTPUT buffers (one H.264 access unit each), STREAMON(OUTPUT), and
@@ -62,7 +62,7 @@ kworker (D): esparser_queue_all_src+0x5c [meson_vdec] <- process_one_work   (wai
 At +41 s the hung-task detector reported both tasks and panicked; "Rebooting in 10 seconds" appeared in the netconsole
 capture, and the stick was back ~2 min after the run started, with no replug. Without the delay hook (natural
 timing, `soff mix` with QBUF immediately before each STREAMOFF), the old module ran 90/90 iterations without a hang: the window is real but
-narrow, as the review inferred, which is why no HW21b run hit it.
+narrow, which is why no race-fix run hit it.
 
 ## 2. Fix (and the `stale_passes` counter)
 
@@ -77,11 +77,11 @@ Rule: never synchronously cancel a worker that takes `sess->lock` while `sess->l
   on both paths (STREAMOFF and close), and `lockdep_assert_held()` documents it. Its `cancel_work_sync()` pairs stay
   outside the lock: the first before the release, the second after it and before `kfree(sess)`, so a worker that
   waited on the lock finishes (it sees `stopping` and returns) before the session is freed.
-- The HW21b order is unchanged: `stopping = 1`; drain; `disable_irq()` (synchronize); cancel parser work / watchdog;
+- The race fix's order is unchanged: `stopping = 1`; drain; `disable_irq()` (synchronize); cancel parser work / watchdog;
   `esparser_stop()`; VDEC stop; clocks off; free canvases, VIFIFO, timestamps, recycle list, priv; clear
   `cur_sess`; `enable_irq()`. The IRQ is still off until a new session is published.
 
-### Lock analysis (replaces HW21B.md §2's)
+### Lock analysis (replaces DECODER-RACE-FIX.md §2's)
 
 - **Who holds `sess->lock`:** every queue ioctl (above), `vdec_close()` around the ctx release (new), and the parser
   worker for its whole pass. No IRQ handler, the watchdog, the recycle thread or any codec file takes it
@@ -95,7 +95,7 @@ Rule: never synchronously cancel a worker that takes `sess->lock` while `sess->l
   lock held. New work cannot be queued after `stopping = 1`: `buf_queue`, `device_run` and frame completion check it,
   and only `start_streaming` clears it, which needs a STREAMON ioctl and cannot run once `close()` has begun.
 - **What still waits under `sess->lock`, and why it cannot deadlock:** `disable_irq()` (handlers take no
-  `sess->lock`; the review confirmed this), `cancel_delayed_work_sync(watchdog)` (the watchdog reads counters and
+  `sess->lock`), `cancel_delayed_work_sync(watchdog)` (the watchdog reads counters and
   calls `vb2_queue_error()`, which takes no lock), `kthread_stop(recycle_thread)` (it takes only
   `bufs_recycle_lock`, never `sess->lock`; `buf_queue` already nests `bufs_recycle_lock` inside `sess->lock`),
   `vdec_wait_inactive()` (msleep), `v4l2_m2m_cancel_job()` in the release (our `job_abort` finishes the job
@@ -104,21 +104,21 @@ Rule: never synchronously cancel a worker that takes `sess->lock` while `sess->l
 - INFERRED: `lockdep_assert_held()` is a no-op on this kernel (no lockdep), so the "held on every path" claim rests on
   reading the two call paths, not on a runtime check.
 
-## 3. Review nits 1-3 (watchdog comment in the fix commit)
+## 3. Watchdog comment and harness corrections (in the fix commit)
 
 1. **Watchdog scope:** the comment above `vdec_watchdog_work()` now says it detects stalls with substantial
    outstanding input (an OUTPUT buffer waiting or more than 1 MiB in the VIFIFO) and a guaranteed-free CAPTURE
    buffer, and misses by design the ≤1 MiB / no-OUTPUT-buffer case and the all-CAPTURE-held case.
 2. **`ab19.sh` fails closed:** rc 0 counts as ok, 137 as a stall; any other ffmpeg rc stops the run (restoring
    `trace_src`/`src_fix`). Not rerun: the fix does not touch `src_lock` or the source-change path, so the #19 A/B
-   from HW21b stands.
+   from the race fix stands.
 3. **`gate.sh` CMA `ret: -4` exclusion** now requires the cycle's abnormal step to report `opened=1 rc=137`; without
    it the lines count as failures, also in the #19 reclassification. The selftest was rerun after the change.
 
 ## 4. Results on the fixed module
 
-Module `dec/meson-vdec.ko` `af8583ea0824eb6f…` built on the stick from the fix plus the counter (sources hash-identical to the
-branch, checked with sha256 on both sides); `amvenc_v4l2.ko` `dabd26807e7dbd62…`, the same binary as HW21b. The
+Module `dec/meson-vdec.ko` `af8583ea0824eb6f…` built on the stick from the fix plus the counter (source files checked by sha256
+between the Mac and the stick before the build); `amvenc_v4l2.ko` `dabd26807e7dbd62…`, the same binary as the race fix. The
 preliminary build `66d5c9d7…` (the fix without the counter) also passed a 120-iteration run;
 it is not counted below. The run logs named in the evidence column are stick logs, not published.
 
@@ -136,10 +136,10 @@ Counters at the end (`gate/counters_after_c.txt`, after the stress runs, both ga
 `watchdog_fires` 0, `dma_idle_timeouts` 0, `spurious_irqs` 3 (4 after the extra run), `spurious_acked` 0; encoder
 `frame_errors` 0, `timeouts` 0, `hw_restarts` 0, `shared_dos_locked` 13,056, `shared_dos_fallback` 0.
 
-**No-session IRQs (new in HW21c):** HW21b saw `spurious_irqs` 0 in every run and listed the no-session path as
+**No-session IRQs (new in this fix):** The race fix saw `spurious_irqs` 0 in every run and listed the no-session path as
 unexercised. The STREAMOFF stress exercises it: the extra 30-iteration run alone added one (CONFIRMED). INFERRED
 cause: a VDEC edge latched while teardown had the IRQ disabled is replayed by `enable_irq()` after `cur_sess` is
-cleared, which is the path HW21b designed for. Every one found the DOS clock gated or VDEC_1 powered down and was
+cleared, which is the path the race fix designed for. Every one found the DOS clock gated or VDEC_1 powered down and was
 not acked (`spurious_acked` 0), with no kernel warning and no effect on the next session.
 
 Statistics (Wilson 95%, one device, correlated cycles, so optimistic): STREAMOFF deadlock with the window forced
@@ -154,12 +154,12 @@ kills 0/20 (≤ 16%).
 - The repro needs the test-only delay hook: without it the old module survived 90/90 natural-timing iterations. The
   deadlock is proven by stacks and the hung-task panic, not by a natural-timing rate.
 - In the lab module, `dbg_worker_delay_ms` (default 0) cost one `READ_ONCE` per worker pass. It was removed from the
-  published `dec/esparser.c` and `patches/decoder-hw21.patch`; the read-only `stale_passes` counter stays.
+  published `dec/esparser.c` and `patches/decoder-stability.patch`; the read-only `stale_passes` counter stays.
 - `lockdep_assert_held()` compiles to nothing on this kernel; "teardown always holds `sess->lock`" is from reading the
   two call paths (STREAMOFF ioctl, `vdec_close()`), not a runtime check.
-- The nit-3 change (`opened=1 rc=137` required before excluding `ret: -4`) has no selftest plant; it was exercised
+- The `gate.sh` change in §3 item 3 (`opened=1 rc=137` required before excluding `ret: -4`) has no selftest plant; it was exercised
   only by real kill cycles, all of which met the condition.
-- The soak was 10 minutes (HW21b ran 30); its output went to the null muxer.
+- The soak was 10 minutes (the race fix ran 30); its output went to the null muxer.
 - Pre-existing, unchanged: with the stock decoder (the boot default) none of this is active; the watchdog misses the
   low-input stall case by design (§3); ffmpeg 5.1 ignores the watchdog's queue error.
 
@@ -173,7 +173,7 @@ kills 0/20 (≤ 16%).
 | path | what |
 |---|---|
 | `dec/vdec.c`, `dec/esparser.c` | the fix and the `stale_passes` counter (the test-only `dbg_worker_delay_ms` was in the lab build only) |
-| `patches/decoder-hw21.patch` | regenerated: `git diff` of `dec/` from the upstream import to the HW21c head |
+| `patches/decoder-stability.patch` | regenerated: `git diff` of `dec/` from the upstream import to the head of this fix |
 
 The stick test scripts (`soff.c` STREAMOFF stress client and its run wrapper, `gate.sh`, `ab19.sh`) and the run logs
 are not published.

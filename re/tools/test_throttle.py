@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-# HW15: static tests of the gxl-throttle-*.patch candidates.
+# Static tests of the gxl-throttle-*.patch candidates.
 # Run: python3 re/tools/test_throttle.py [firmware_dir]   (exit 0 = all passed)
 # Each patch must apply with its sha256 checks, move every stock word with its
 # branch targets remapped (test_asm.reloc_check), and the inserted words must

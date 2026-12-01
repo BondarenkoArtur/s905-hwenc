@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
-# HW21: stabilising ffmpeg HW decode (meson_vdec) -> HW encode (amvenc_v4l2) on the S905L stick
+# Stabilising ffmpeg HW decode (meson_vdec) -> HW encode (amvenc_v4l2) on the S905L stick
 
 Stick: the S905L stick, Linux **6.12.114-ophub**, Debian ffmpeg 5.1.9, stock encoder ucode
 `h264_enc_mc_gxl.bin` (sha256 `9a2a1e62…`). The decoder under test is an out-of-tree rebuild of the stick kernel's
@@ -8,8 +8,7 @@ own `meson_vdec`; the stock in-tree `meson_vdec` stays the boot default and was 
 Labels: **CONFIRMED** = measured on the stick or read in the exact source, with the file/log named. **INFERRED** =
 reasoned, not directly measured.
 
-> **HW21b update (2026-11-28, after an independent review found NO-GO points).** The review's points
-> held; the fixes, the reruns and the evidence are in **`HW21B.md`**, which supersedes this file where they differ.
+> **Update from the source-change race fix (2026-11-28).** The first pass had real defects; the fixes, the reruns and the evidence are in **`DECODER-RACE-FIX.md`**, which supersedes this file where they differ.
 > In short:
 > - **Withdrawn:** this file's exact-100 and mixed-100 *decode* results, including the claim that every post-stall
 >   decode canary was 120/120 bit-exact. The harness reused one stale framemd5 file (`rep.sh` `decode_check()`), so
@@ -22,33 +21,33 @@ reasoned, not directly measured.
 >   watchdog no longer aborts healthy finite or slow-consumer streams; `DOS_GCLK_EN0`/`DOS_GEN_CTRL0` RMWs are
 >   serialized with the encoder; `DOS_GEN_CTRL0` ownership was established (`[2:1]` rp_sel vs encoder bit 0) and is
 >   no longer left as a whole-word write; encoder AO uses `regmap_update_bits`, HHI mask `26:16`.
-> - **New pass bar** with a fail-closed harness (`HW21B.md` "Pass bar"): exact trigger 100/100 (run twice), mixed
+> - **New pass bar** with a fail-closed harness (`DECODER-RACE-FIX.md` "Pass bar"): exact trigger 100/100 (run twice), mixed
 >   100/100 with 0 #19 stalls in 20 early kills, short soak to a file 1000/1000 frames decoded clean, 30-min soak
 >   40,242 frames with 0 errors, timeouts, watchdog fires or flagged kernel lines.
-> - **HW21c (after an independent review of HW21b found NO-GO): the HW21b teardown could deadlock**, and its
+> - **STREAMOFF deadlock fix: the race fix's teardown could deadlock**, and its
 >   lock analysis was wrong: VIDIOC_STREAMOFF holds `sess->lock` (the m2m `q_lock`), and teardown then waited in
 >   `cancel_work_sync()` for a parser worker sleeping on that same mutex. Reproduced on the stick (hung-task panic on
 >   iteration 1 with a test-only delay hook; this test-only parameter is not in the published source), fixed (no synchronous parser cancel under `sess->lock`; the
 >   worker re-checks `stopping` under the lock; close releases the context under `sess->lock` and waits for the worker
 >   after dropping it), and re-gated: STREAMOFF stress 120/120 + 120/120 + 30/30 with no hang, exact 100/100, mixed
->   100/100, 10-min HW->HW soak. Details in **`HW21C.md`**, which supersedes `HW21B.md` §2's lock analysis.
+>   100/100, 10-min HW->HW soak. Details in **`DECODER-STREAMOFF-FIX.md`**, which supersedes `DECODER-RACE-FIX.md` §2's lock analysis.
 
-## Verdict (HW21, superseded in part: see the box above)
+## Verdict (initial decoder-stability pass, superseded in part: see the box above)
 
-**The instability that rebooted the stick in HW20 is a kernel NULL-pointer oops in the decoder's IRQ handler, and it
+**The instability that rebooted the stick in the decode-to-encode soak (DECODE-ENCODE-SOAK.md) is a kernel NULL-pointer oops in the decoder's IRQ handler, and it
 is fixed.** When `meson_vdec` is loaded and a decode has run, opening the HCODEC encoder (`amvenc_v4l2`) makes the
 idle VDEC hardware raise its own mailbox interrupt; upstream `vdec_isr()` dereferences `core->cur_sess`, which is
 `NULL` with no active decode session, and panics. The fix is a NULL guard in the two VDEC IRQ handlers, plus
 register-ownership fixes so the encoder stops perturbing the VDEC block, plus the decoder teardown hardening and a
-no-progress watchdog the review asked for.
+no-progress watchdog.
 
 - **Pre-fix, CONFIRMED with a full netconsole trace:** the minimal trigger "load our `meson_vdec`, run one decode,
-  then open the encoder" oopses in `vdec_isr+0x18` 100% of the time (2/2 here, plus HW20 reboot 2). `K = 1`.
+  then open the encoder" oopses in `vdec_isr+0x18` 100% of the time (2/2 here, plus soak reboot 2). `K = 1`.
 - **Post-fix, CONFIRMED:** `max(100, 10·K) = 100` exact-trigger cycles ran with **0 reboots, 0 oopses, 0 encoder
   timeouts, 0 bad outputs**; every cycle decoded 120/120 frames bit-exact against software and encoded 60/60 frames
   that decode clean, with no leaked `/dev/video` fds, decoder refcount back to 0 and CMA returned. 95% upper bound on
   the failure rate ≈ 3/100 = **3%** (one device, correlated cycles, so optimistic).
-- **A second, separate bug is a pre-existing stock-driver/firmware defect, not something this item can fix: the HW20
+- **A second, separate bug is a pre-existing stock-driver/firmware defect, not something this item can fix: the soak's
   #19 decoder stall. The "zero decoder stalls" bar is NOT met as written.** After an *abnormally torn-down* decode
   (specifically SIGKILL *before the first frame*), the next decode can wedge in the AMRISC firmware and never produce
   a frame. Rate ~2.5–10% (small, noisy samples). **It reproduces at the same rate on the untouched stock in-tree
@@ -92,7 +91,7 @@ mailbox.
   `kernel.panic` 0→10, `kernel.panic_on_oops` 0→1, `kernel.hung_task_timeout_secs` 0→120, `kernel.hung_task_panic`
   0→1. Hardware watchdog left on. `CONFIG_SOFTLOCKUP_DETECTOR`/`HARDLOCKUP_DETECTOR` are **off** in this kernel, so a
   pure CPU lockup is caught only by the hardware watchdog; `DETECT_HUNG_TASK` is on, so a D-state hang panics.
-  `CONFIG_PSTORE_RAM` is off (unchanged from HW20), so there is still no ramoops.
+  `CONFIG_PSTORE_RAM` is off (unchanged from the soak), so there is still no ramoops.
 
 ## Phase 1 — Exact-source rebuild, proven equivalent to stock (CONFIRMED)
 
@@ -103,7 +102,7 @@ mailbox.
 - Built one out-of-tree `dec/meson-vdec.ko` against the running kernel's headers + the repo's `gcc-wrap`/`modpost`.
   Unpatched build: **vermagic, modinfo, firmware list and symbol set match the stock module**; `/dev/video0`
   capabilities are byte-identical to stock (stick log, not published); HW decode is
-  **bit-exact** vs software on all four HW20 clips — **2,400 / 2,400 frames** identical. So the rebuild behaves as stock before any change.
+  **bit-exact** vs software on all four soak clips — **2,400 / 2,400 frames** identical. So the rebuild behaves as stock before any change.
 
 ## Phase 2 / Phase B — The two bugs, reproduced on the unguarded build (CONFIRMED)
 
@@ -119,10 +118,10 @@ pc : vdec_isr+0x18/0x38 [meson_vdec]      Workqueue: events amvl_work [amvenc_v4
 Unable to handle kernel ... fault at 0x198 (=408 = offsetof sess->fmt_out), x0=0  (cur_sess==NULL)
  vdec_isr  <- el1h_64_irq  <- amvl_start_hw [amvenc_v4l2]  <- amvl_work  -> Kernel panic ... in interrupt
 ```
-This is HW20 reboot 2 exactly (that one faulted on the write at `0x2d8`=728=`last_irq_jiffies`; the stock build's
+This is soak reboot 2 exactly (that one faulted on the write at `0x2d8`=728=`last_irq_jiffies`; the stock build's
 instruction order faults on the write first, our build on the read — same handler, same NULL `cur_sess`).
 
-**Bug 2 — HW20 #19 decoder stall.** Decoder-only, unguarded: SIGKILL the decode **before the first frame**, then run
+**Bug 2 — soak #19 decoder stall.** Decoder-only, unguarded: SIGKILL the decode **before the first frame**, then run
 a clean decode. The clean decode intermittently wedges — ffmpeg sits forever, the stuck task is in state **R**
 (busy-looping in userspace), `vfds`/refcount already clean, the stick does **not** reboot. Rate ≈ **1/10** unguarded. Killing ffmpeg recovers; the next decode works. The SIGKILL during parser feeding leaves
 the VDEC firmware/VIFIFO so the *next* session never emits a frame. INFERRED mechanism; CONFIRMED symptom and that it
@@ -135,8 +134,8 @@ stall).
 
 ## Phase 3 — Fixes (separate commits so effects are distinguishable)
 
-Patches: `patches/decoder-hw21.patch` (the `meson_vdec` changes vs the unmodified upstream import) and
-`patches/encoder-hw21.patch` (`amvenc`). All under GPL-2.0, matching the upstream files.
+Patches: `patches/decoder-stability.patch` (the `meson_vdec` changes vs the unmodified upstream import) and
+`patches/encoder-shared-registers.patch` (`amvenc`). All under GPL-2.0, matching the upstream files.
 
 1. **`vdec_isr`/`vdec_threaded_isr` tolerate `NULL cur_sess`.** The direct, proven fix for bug 1: if no
    session is active, claim the (edge) IRQ and return. A `spurious_irqs` counter
@@ -160,7 +159,7 @@ Patches: `patches/decoder-hw21.patch` (the `meson_vdec` changes vs the unmodifie
    0=off) it dumps `status/seq/queued/MPSR/CPSR/VIFIFO_LEVEL/DOS_GEN_CTRL0` and calls `amvdec_abort()`
    (`vb2_queue_error` on both queues). The cancel is in `close` (no lock); the cancel of the watchdog is in
    `stop_streaming` (safe — the watchdog callback never takes `sess->lock`), avoiding the `cancel_work_sync`-under-
-   `sess->lock` deadlock the review warned about.
+   `sess->lock` deadlock.
 
 4. **ESPARSER stop + the IMEM/LMEM DMA-idle wait — teardown quiesce.** Upstream never stops the ESPARSER and resets the
    VDEC immediately. Now `vdec_poweroff()` calls `esparser_stop()` (stop the fetch, disable the parser IRQ, settle),
@@ -177,14 +176,14 @@ Patches: `patches/decoder-hw21.patch` (the `meson_vdec` changes vs the unmodifie
 
 A separate commit adds an optional shared-register snapshot (`shared_dump` param) used for Phase C.
 
-**No broad exported cross-module lock was added** (the review's and the plan's preference): the forced interleavings
+**No broad exported cross-module lock was added** (the preferred option): the forced interleavings
 below did not prove one necessary.
 
-### DOS_GEN_CTRL0 ownership — evidence for leaving it unchanged (SUPERSEDED by HW21b)
+### DOS_GEN_CTRL0 ownership — evidence for leaving it unchanged (SUPERSEDED by the source-change race fix)
 
-> HW21b: the review rejected this as unjustified, rightly. The field is now known (`[2:1]` = `vififo_vbuf_rp_sel`,
+> Source-change race fix: this reasoning was unjustified. The field is now known (`[2:1]` = `vififo_vbuf_rp_sel`,
 > vendor 3.14 `esparser.c`; the encoder pulses bit 0) and both drivers update only their bits under a shared lock
-> (`HW21B.md` §4). The text below is HW21's original reasoning.
+> (`DECODER-RACE-FIX.md` §4). The text below is this pass's original reasoning.
 The decoder writes the whole word to 0 in `vdec_1_conf_esparser()` (decode start); the encoder toggles bit 0 in
 `avc_poweron()`. Evidence it is not a live conflict here: (a) the Phase C snapshot during a concurrent HW->HW session
 reads `DOS_GEN_CTRL0 = 0x00000000` with **both** blocks active — both drivers drive it to 0, no disagreement; (b)
@@ -206,11 +205,11 @@ regressing decode for no measured benefit. Left as-is and flagged.
 - **Spurious VDEC IRQs after the full fix:** 0 over 10 sequential decode->encoder cycles — the register-ownership +
   HHI-regmap changes reduce the spurious interrupt to zero at its source; the NULL guard remains the proven backstop.
 
-## Phase 5 — Pass bar (post-fix) (HW21; decode columns WITHDRAWN)
+## Phase 5 — Pass bar (post-fix) (decode columns WITHDRAWN)
 
-> HW21b: the decode gate below reused a stale framemd5 file, so its "120/120 bit-exact" results, the exact-100
+> Source-change race fix: the decode gate below reused a stale framemd5 file, so its "120/120 bit-exact" results, the exact-100
 > decode column and every mixed-run decode canary are **not proven** and are withdrawn. The encode columns were
-> fresh. The rerun with a fail-closed harness is in `HW21B.md` "Pass bar".
+> fresh. The rerun with a fail-closed harness is in `DECODER-RACE-FIX.md` "Pass bar".
 
 - **Exact trigger (decode -> encoder), 100 cycles:** 100/100 — each decode 120/120 bit-exact, each encode 60/60
   decode-clean, invariants OK (no open fds, refcount 0, CMA back), **0 reboots, 0 oopses, 0 encoder timeouts, 0 bad
@@ -224,15 +223,15 @@ regressing decode for no measured benefit. Left as-is and flagged.
 - **30-minute clean HW->HW run** (single ffmpeg, csgo_1080 fed continuously via the concat demuxer -> HW encoder,
   discarded output): **clean for the full 1800 s — 39,940 frames, frame_errors 0, hw_restarts 0, 0 encoder timeouts,
   0 watchdog fires, 0 spurious IRQs, 0 oopses/reboots;** MemAvailable 493–685 MiB, CmaFree 21–163 MiB (page cache),
-  max 71 °C, refcount back to 0. ~22 fps (0.74x of 30 fps real time — the known ffmpeg-CPU-copy limit, HW20). An
+  max 71 °C, refcount back to 0. ~22 fps (0.74x of 30 fps real time — the known ffmpeg-CPU-copy limit, DECODE-ENCODE-SOAK.md). An
   earlier attempt with `-stream_loop -1` wedged at the first loop boundary because ffmpeg 5.1's v4l2m2m decode does
-  not flush cleanly on a seek; the concat demuxer (one continuous stream, HW20's method) runs clean.
+  not flush cleanly on a seek; the concat demuxer (one continuous stream, the soak's method) runs clean.
 
-## #19 decoder stall — HW21's reading (SUPERSEDED: root-caused and fixed in HW21b)
+## #19 decoder stall — this pass's reading (SUPERSEDED: root-caused and fixed in the source-change race fix)
 
-> HW21b: `status 3` below is `STATUS_NEEDS_RESUME`, not RUNNING. The firmware had signalled the source change; a
+> Source-change race fix: `status 3` below is `STATUS_NEEDS_RESUME`, not RUNNING. The firmware had signalled the source change; a
 > race between the source-change IRQ thread and capture REQBUFS/STREAMON in the stock driver left the session
-> waiting for a resume that never came. Fixed by a per-session source-change lock; A/B and trace in `HW21B.md` §5. The rate table below
+> waiting for a resume that never came. Fixed by a per-session source-change lock; A/B and trace in `DECODER-RACE-FIX.md` §5. The rate table below
 > stays valid; the conclusion "not a driver bug we can fix" is withdrawn.
 
 The mixed-100 run hit 8 #19 stalls; the watchdog recovered all 8, but a recovered stall is still a stall. Here is
@@ -244,9 +243,9 @@ clean decode never stalls (0 stalls in the 100 exact cycles, the 30-min soak, an
 *next* session after an early-killed one that wedges.
 
 **It is the firmware, not the driver, and it is not a kernel hang (CONFIRMED).** Watchdog dumps at the stall
-(netconsole):
+(netconsole; the first line has the message prefix the current module prints):
 ```
-HW21 watchdog: no progress for 3000 ms; status 3 (NEEDS_RESUME — HW21 misread it as RUNNING) seq o/c 78..163 / 0  queued 78..163
+meson-vdec watchdog: no progress for 3000 ms; status 3 (NEEDS_RESUME — this pass misread it as RUNNING) seq o/c 78..163 / 0  queued 78..163
   MPSR=00000005 CPSR=00020005 VIFIFO_LEVEL=00fdc86c (~16 MiB, full) DOS_GEN_CTRL0=00000000
 ```
 The parser fills the 16 MiB VIFIFO with 78–163 input buffers, but the AMRISC — loaded and "running" (`MPSR=5`) —
@@ -266,7 +265,7 @@ works.
 The rates are statistically indistinguishable at these sample sizes. The stall exists in the stock driver at the same
 rate, so it is not introduced by the encoder, by loading our decoder, or by our register/teardown changes.
 
-**Why no driver-side change avoids it (CONFIRMED by measurement).** The review's candidates were tried:
+**Why no driver-side change avoids it (CONFIRMED by measurement).** The candidate fixes were tried:
 - *Wait for the parser to go idle / parser reset* — `esparser_stop()` stops the fetch, disables the parser IRQ and
   clears its status before the VDEC reset. Marginal effect.
 - *Wait for DMA idle before reset / different teardown order* — bounded wait for `IMEM_DMA_CTRL[15]` and
@@ -302,8 +301,8 @@ ffmpeg fix — recorded as a follow-up, out of scope for a driver change.
 
 | path | what |
 |---|---|
-| `dec/` | the stick kernel's own `meson_vdec` source (unifreq `04f592a3`), + HW21 patches; `dec/build.sh`, `dec/README.md`, `dec/UPSTREAM.sha256` |
-| `patches/decoder-hw21.patch`, `patches/encoder-hw21.patch` | the HW21 changes as diffs (GPL-2.0) |
+| `dec/` | the stick kernel's own `meson_vdec` source (unifreq `04f592a3`), + the decoder-stability patches; `dec/build.sh`, `dec/README.md`, `dec/UPSTREAM.sha256` |
+| `patches/decoder-stability.patch`, `patches/encoder-shared-registers.patch` | the decoder and encoder changes as diffs (GPL-2.0) |
 
 The test scripts (netconsole capture, crash-capture arm/disarm, decoder load/probe/framemd5 check, the reproducer
 and pass-bar driver `rep.sh`, the #19 stall-rate scripts and the memory/CMA/temperature sampler) and the run logs

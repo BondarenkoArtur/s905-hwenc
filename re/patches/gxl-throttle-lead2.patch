@@ -4,7 +4,7 @@
 # Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
 # Result-sha256: 4caa1e59a81cf092d272c644c317002dc4805908a5260c8c683c0d4324fa3bbe
 # Result-words-used: 2613 of 4096
-# Description: HW15 QDCT may run up to 2 MBs ahead of VLC within a row (stock: 1). Fast path as fast1, and
+# Description: QDCT may run up to 2 MBs ahead of VLC within a row (stock: 1). Fast path as fast1, and
 # Description: the main-loop apply (@51) uses the same lead.
 --- a/h264_enc_mc_gxl.s
 +++ b/h264_enc_mc_gxl.s
@@ -13,7 +13,7 @@
          ext     r0, r0, 8, 12                    ; @49
          ext     r1, r1, 4, 12                    ; @50
 -        addi    r1, r1, #1                       ; @51
-+        addi    r1, r1, #2                       ; @51 hw15: lead 2
++        addi    r1, r1, #2                       ; @51 lead 2
          bgt     r0, r1, L56                      ; @52
          mfsp    r0, HENC_SCRATCH_M               ; @53
          mtsp    QDCT_TOP_CONTROL, r0             ; @54
@@ -21,14 +21,14 @@
          st      r8, LMEM[0x010=qdct_slice_mb_cnt] ; @1910
  L1911:    ; <- beq@1901, bne@1903
          bset    r10, r10, #31                    ; @1911
-+        ext     r8, r10, 8, 12                   ; hw15: next QDCT mb x (as @49)
++        ext     r8, r10, 8, 12                   ; next QDCT mb x (as @49)
 +        mfsp    r9, VLC_MB_INFO
-+        ext     r9, r9, 4, 12                    ; hw15: VLC mb x (as @50)
-+        addi    r9, r9, #2                       ; hw15: allowed lead (stock @51: 1)
-+        bgt     r8, r9, Lthr_defer               ; hw15: too far ahead: defer, as stock
++        ext     r9, r9, 4, 12                    ; VLC mb x (as @50)
++        addi    r9, r9, #2                       ; allowed lead (stock @51: 1)
++        bgt     r8, r9, Lthr_defer               ; too far ahead: defer, as stock
 +        nop
 +Lthr_go:
-+        mtsp    QDCT_TOP_CONTROL, r10            ; hw15: apply now from the ISR
++        mtsp    QDCT_TOP_CONTROL, r10            ; apply now from the ISR
 +        jmp     L1913
 +        nop
 +Lthr_defer:

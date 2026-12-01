@@ -2058,11 +2058,11 @@ static s32 avc_poweron(u32 clock)
 
 	spin_lock_irqsave(&lock, flags);
 
-	ao_rmw(AO_RTI_PWR_CNTL_REG0, 0x18, 0);	/* HW21b: regmap_update_bits */
+	ao_rmw(AO_RTI_PWR_CNTL_REG0, 0x18, 0);	/* regmap_update_bits */
 	udelay(10);
 	/* Powerup HCODEC */
 	/* [1:0] HCODEC */
-	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0);	/* HW21b: HCODEC [1:0] only */
+	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0);	/* HCODEC [1:0] only */
 	udelay(10);
 
 	WRITE_VREG(DOS_SW_RESET1, 0xffffffff);
@@ -2075,10 +2075,10 @@ static s32 avc_poweron(u32 clock)
 	WRITE_VREG(DOS_MEM_PD_HCODEC, 0x0);
 
 	/* Remove HCODEC ISO */
-	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0);	/* HW21b: HCODEC [5:4] only */
+	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0);	/* HCODEC [5:4] only */
 	udelay(10);
 	/* Disable auto-clock gate */
-	/* HW21b: pulse bit 0 only, under the DOS lock shared with meson_vdec
+	/* Pulse bit 0 only, under the DOS lock shared with meson_vdec
 	 * (which owns [2:1], vififo_vbuf_rp_sel)
 	 */
 	shared_dos_rmw(DOS_GEN_CTRL0, 0x1, 0x1);
@@ -2097,7 +2097,7 @@ static s32 avc_poweroff(void)
 	spin_lock_irqsave(&lock, flags);
 
 	/* enable HCODEC isolation */
-	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0x30);	/* HW21b */
+	ao_rmw(AO_RTI_GEN_PWR_ISO0, 0x30, 0x30);
 	/* power off HCODEC memories */
 	WRITE_VREG(DOS_MEM_PD_HCODEC, 0xffffffffUL);
 
@@ -2105,7 +2105,7 @@ static s32 avc_poweroff(void)
 	hvdec_clock_disable();
 
 	/* HCODEC power off */
-	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0x3);	/* HW21b */
+	ao_rmw(AO_RTI_GEN_PWR_SLEEP0, 0x3, 0x3);
 
 	spin_unlock_irqrestore(&lock, flags);
 

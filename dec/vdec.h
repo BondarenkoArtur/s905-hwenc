@@ -91,7 +91,7 @@ struct amvdec_core {
 
 	struct amvdec_session *cur_sess;
 	struct mutex lock;
-	int irq;	/* HW21b: the VDEC mailbox IRQ, for disable/synchronize */
+	int irq;	/* the VDEC mailbox IRQ, for disable/synchronize */
 };
 
 /**
@@ -284,9 +284,9 @@ struct amvdec_session {
 	void *priv;
 
 	/*
-	 * HW21: no-progress watchdog. Armed when streaming starts and pushed
+	 * no-progress watchdog. Armed when streaming starts and pushed
 	 * forward by amvdec_src_change() and amvdec_dst_buf_done*(). If the
-	 * firmware/parser wedges (HW20 #19: ffmpeg polls forever after an
+	 * firmware/parser wedges (soak #19: ffmpeg polls forever after an
 	 * abnormally torn-down prior session), it fires, dumps state and
 	 * errors the queues so userspace gets EIO instead of hanging.
 	 */
@@ -295,7 +295,7 @@ struct amvdec_session {
 	unsigned int stopping;
 
 	/*
-	 * HW21b (HW20 #19): serializes the source-change decision in
+	 * Soak #19: serializes the source-change decision in
 	 * amvdec_src_change() (threaded IRQ) against capture REQBUFS
 	 * (queue_setup) and STREAMON(CAPTURE) (start_streaming), which run in
 	 * ioctl context under core->lock. Without it the IRQ thread can read
@@ -308,7 +308,7 @@ struct amvdec_session {
 
 u32 amvdec_get_output_size(struct amvdec_session *sess);
 
-/* HW21: push the no-progress watchdog forward (called on each decode event) */
+/* push the no-progress watchdog forward (called on each decode event) */
 void amvdec_watchdog_touch(struct amvdec_session *sess);
 
 #endif

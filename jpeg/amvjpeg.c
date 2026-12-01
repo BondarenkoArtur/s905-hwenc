@@ -353,7 +353,7 @@ static int jpeg_hw_start(void)
  * Timeout diagnostics, same shape as amvenc's port_timeout_dump() (the
  * hardened amvenc, HARDEN.md): 8 PC samples, a register table, and a name for
  * the wait loop the PC sits in. The map is for gxl_jpeg_enc.bin
- * (JPEG_FW_CRC), from its dis1.py listing; MPC_E counts words (HW7 R1).
+ * (JPEG_FW_CRC), from its dis1.py listing; MPC_E counts words (STICK-REPORT.md R1).
  */
 #define JPEG_FW_CRC 0x709db1e1	/* zlib crc32 of gxl_jpeg_enc.bin (sha256 4cbb8a9c...) */
 static const struct { u16 lo, hi; const char *what; } jpeg_wait_map[] = {
@@ -361,7 +361,7 @@ static const struct { u16 lo, hi; const char *what; } jpeg_wait_map[] = {
 	{ 202, 210, "picture end: VB flush (VLC_VB_CONTROL bit 4)" },
 	{ 214, 215, "done halt: picture finished, the mailbox IRQ was lost or masked" },
 	/* on H.264 a full buffer did not park the ucode in its VB-full ISR
-	 * (hw13 HARDEN.md); the FULL cause line above is the reliable sign */
+	 * (HARDEN.md); the FULL cause line above is the reliable sign */
 	{ 219, 225, "VB-full ISR: scan buffer full, no drain path (VLC_VB_CONTROL[12:11])" },
 };
 
@@ -452,7 +452,7 @@ static void jpeg_timeout_dump(struct jpegenc_wq_s *wq)
 }
 
 /*
- * Before the reset, as hw13 does for amvenc: stop the AMRISC, then wait at
+ * Before the reset, as the hardened amvenc does (HARDEN.md): stop the AMRISC, then wait at
  * most 10 ms for LMEM DMA idle and no outstanding DRAM write responses.
  * The JPEG ucode itself does no LMEM DMA; this is cheap insurance.
  */

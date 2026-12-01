@@ -14,7 +14,7 @@ static int pass, fail;
 	else { fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
 } while (0)
 
-/* henc.c before hw13: NV12 need = cw * ph * 3 / 2, file frame = w * h * 3 / 2 */
+/* henc.c before the hardening build: NV12 need = cw * ph * 3 / 2, file frame = w * h * 3 / 2 */
 static void nv12_matches_old_henc(unsigned int w, unsigned int h)
 {
 	struct amvenc_layout l;

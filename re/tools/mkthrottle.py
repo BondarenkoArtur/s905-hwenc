@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-# HW15: build the throttle candidate patches for the stock GXL encoder ucode.
+# Build the throttle candidate patches for the stock GXL encoder ucode.
 #
 #   mkthrottle.py BLOB [-d re/patches] [--only NAME]
 #
@@ -26,16 +26,16 @@ def fast_path(n, i_only=False):
     """QDCT ISR applies the command itself when next_x <= vlc_x + n, else defers to @49 as stock."""
     s = ISR_OLD.splitlines(True)[0]
     if i_only:
-        s += ('        beq     r21, #0, Lthr_go                 ; hw15: P picture (r21=0): no throttle\n'
+        s += ('        beq     r21, #0, Lthr_go                 ; P picture (r21=0): no throttle\n'
               '        nop\n')
-    s += ('        ext     r8, r10, 8, 12                   ; hw15: next QDCT mb x (as @49)\n'
+    s += ('        ext     r8, r10, 8, 12                   ; next QDCT mb x (as @49)\n'
           '        mfsp    r9, VLC_MB_INFO\n'
-          '        ext     r9, r9, 4, 12                    ; hw15: VLC mb x (as @50)\n'
-          '        addi    r9, r9, #%d                       ; hw15: allowed lead (stock @51: 1)\n' % n +
-          '        bgt     r8, r9, Lthr_defer               ; hw15: too far ahead: defer, as stock\n'
+          '        ext     r9, r9, 4, 12                    ; VLC mb x (as @50)\n'
+          '        addi    r9, r9, #%d                       ; allowed lead (stock @51: 1)\n' % n +
+          '        bgt     r8, r9, Lthr_defer               ; too far ahead: defer, as stock\n'
           '        nop\n'
           'Lthr_go:\n'
-          '        mtsp    QDCT_TOP_CONTROL, r10            ; hw15: apply now from the ISR\n'
+          '        mtsp    QDCT_TOP_CONTROL, r10            ; apply now from the ISR\n'
           '        jmp     L1913\n'
           '        nop\n'
           'Lthr_defer:\n'
@@ -53,7 +53,7 @@ def candidates(src):
     c = {}
     c['none'] = (edit(src, ISR_OLD, ISR_OLD.replace(
         'mtsp    HENC_SCRATCH_M, r10              ; @1912',
-        'mtsp    QDCT_TOP_CONTROL, r10            ; @1912 hw15: no throttle (as ucode A)')),
+        'mtsp    QDCT_TOP_CONTROL, r10            ; @1912 no throttle (as ucode A)')),
         ['Diagnostic: no QDCT/VLC throttle. The QDCT ISR writes QDCT_TOP_CONTROL directly, as ucode A does;',
          'HENC_SCRATCH_M is never set, so the main-loop apply (@49) is dead. One word changed (@1912).'])
     c['fast1'] = (edit(src, ISR_OLD, fast_path(1)),
@@ -62,12 +62,12 @@ def candidates(src):
                    'to the main loop exactly as stock. Uses r8/r9, the ISR scratch registers. 9 inserted words.'])
     for n in (2, 4):
         e = edit(src, ISR_OLD, fast_path(n))
-        e = edit(e, ADD1, ADD1.replace('#1  ', '#%d  ' % n).replace('; @51', '; @51 hw15: lead %d' % n))
+        e = edit(e, ADD1, ADD1.replace('#1  ', '#%d  ' % n).replace('; @51', '; @51 lead %d' % n))
         c['lead%d' % n] = (e, ['QDCT may run up to %d MBs ahead of VLC within a row (stock: 1). Fast path as fast1, and' % n,
                                'the main-loop apply (@51) uses the same lead.'])
     e = edit(src, ISR_OLD, fast_path(1, i_only=True))
-    e = edit(e, R7_I, R7_I + '        movi    r21, #1                          ; hw15: IDR picture: throttle on\n')
-    e = edit(e, R7_P, R7_P + '        movi    r21, #0                          ; hw15: P picture: throttle off\n')
+    e = edit(e, R7_I, R7_I + '        movi    r21, #1                          ; IDR picture: throttle on\n')
+    e = edit(e, R7_P, R7_P + '        movi    r21, #0                          ; P picture: throttle off\n')
     c['ionly'] = (e, ['Throttle on IDR pictures only (stock invariant, fast path as fast1). P pictures apply the QDCT',
                       'command straight from the ISR, as ucode A. r21 (unused in stock) = 1 at IDR start @416, 0 at P start @796.'])
     return c
@@ -87,7 +87,7 @@ def main():
         open(s, 'w').write(text)
         cmd = [sys.executable, os.path.join(HERE, 'fwpatch.py'), 'make', a.blob, s,
                '-o', os.path.join(a.dir, 'gxl-throttle-%s.patch' % name)]
-        for d in ['HW15 ' + desc[0]] + desc[1:]: cmd += ['--desc', d]
+        for d in desc: cmd += ['--desc', d]
         subprocess.run(cmd, check=True)
 
 

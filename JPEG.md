@@ -1,4 +1,4 @@
-# HW16: the GXL HCODEC as a hardware JPEG / MJPEG encoder (2026-11-27)
+# The GXL HCODEC as a hardware JPEG / MJPEG encoder (2026-11-27)
 
 Claims are marked **CONFIRMED** (shown by a file and line, a run on the stick, a decoded file or a register value) or
 **INFERRED** (my reading of that evidence, not proven on this chip). All stick numbers are from the S905L stick on
@@ -82,7 +82,7 @@ INFERRED, except where the stick register dumps (Stability) confirm it.
   (@189-209), `HENC_SCRATCH_0 = 4` (DONE), raise `ASSIST_MBOX2` (the host IRQ), and halt (@214). CONFIRMED: every
   output ends in `FF D9` (hjpeg checks it).
 - VB full (@219-224): spins until `VLC_VB_CONTROL[12:11]` is 0. There is no drain path. CONFIRMED on the stick: a full
-  buffer stalls the picture until the host resets the block. The PC was in the idle loop then, not in this ISR, as hw13
+  buffer stalls the picture until the host resets the block. The PC was in the idle loop then, not in this ISR, as the hardening work (HARDEN.md)
   saw for H.264.
 - The ucode never reads the header. The host writes SOI .. SOS (vendor `prepare_jpeg_header()`); the ucode writes the
   entropy-coded scan and EOI.
@@ -96,7 +96,7 @@ INFERRED, except where the stick register dumps (Stability) confirm it.
 | `jpeg/amvjpeg.c:224-257` | `hcodec_busy()`: refuses while a module in `excl_mods` (`:65`, default `amvenc,amvenc_v4l2,meson_venc`) is loaded (`/sys/module/<name>` via `kern_path`), or while `AO_RTI_GEN_PWR_SLEEP0[1:0]` shows the HCODEC powered (`:250`). Checked at insmod, open and CONFIG_INIT |
 | `jpeg/amvjpeg.c:260-303` | `jpeg_loadmc()`: `request_firmware("amvjpeg/gxl_jpeg_enc.bin")` (`:57`). It refuses a PACK or a 512-byte-headed entry, then runs the vendor IMEM DMA of 16 KiB |
 | `jpeg/amvjpeg.c:305-356` | ISR (mailbox 2 clear, status from `HENC_SCRATCH_0`), `jpeg_hw_stop()`/`jpeg_hw_start()` = vendor `jpegenc_init()`: power on, `ASSIST_MMC_CTRL1=0x32`, ucode load, shared IRQ on GIC SPI 45 (`:899`, the same mapping amvenc creates) |
-| `jpeg/amvjpeg.c:352-474` | timeout dump after hw13's stick-proven build: 8 PC samples, 27 registers, scan-buffer fill, the "buffer FULL" cause line, a wait-point name from the JPEG listing. Then `jpeg_quiesce()`: `MPSR=0`, up to 10 ms for LMEM DMA and DRAM writes |
+| `jpeg/amvjpeg.c:352-474` | timeout dump after the stick-proven hardening build: 8 PC samples, 27 registers, scan-buffer fill, the "buffer FULL" cause line, a wait-point name from the JPEG listing. Then `jpeg_quiesce()`: `MPSR=0`, up to 10 ms for LMEM DMA and DRAM writes |
 | `jpeg/amvjpeg.c:476-550` | `jpeg_encode()` = vendor `jpegenc_start_cmd()` plus: `HENC_SCRATCH_1 = 0` (`:503`), a synchronous wait with `timeout_ms`, and a **bounded reset** on timeout (dump, quiesce, power cycle, ucode reload, one try, then `-EIO` and a reopen). Also the `test_vb_limit` cap with a 64 KiB guard check (`overrun`) and cache maintenance for the cached scan buffer (`:545`) |
 | `jpeg/amvjpeg.c:553-619` | user-boundary checks: only `LOCAL_BUFF` input (`:592`); canvas and physical-address input would let a caller point the DMA anywhere. Sizes 16..max, input bytes inside the input area, output 4:2:0 or 4:2:2, quality 1..100, quant table 0..2 (`:615`) |
 | `jpeg/amvjpeg.c:621-694` | per-open buffers: input (3 B/px) and header page in one coherent buffer. The scan buffer is 4 B/px (`:643`, 8.4 MB at 1920x1088). By default it is a separate cached `dma_alloc_noncoherent()` buffer (`:648`, `bs_cached=1`); with `bs_cached=0` it sits uncached in the coherent buffer |
@@ -232,7 +232,7 @@ for all 16 checked (q50 and q90, both sizes, 4 frames). CONFIRMED.
 | yuv420p (I420) | 196,012 | 42.90 | byte-identical; needed the canvas fix above |
 | yuyv422 | 195,882 | 42.90 | MFDIN downsamples chroma |
 | yuv444p | 195,647 | 42.90 | MFDIN downsamples chroma |
-| rgb24 | 196,298 | 40.95 | MFDIN RGB-to-YUV; hw13 fitted this matrix as BT.601 limited (HARDEN.md); the loss is the double conversion |
+| rgb24 | 196,298 | 40.95 | MFDIN RGB-to-YUV; the hardening work fitted this matrix as BT.601 limited (HARDEN.md); the loss is the double conversion |
 | nv12, `-s 422` | 204,815 | 42.90 | decodes as yuvj422p |
 
 ### Worst case for the scan buffer (1080p noise)
@@ -281,7 +281,7 @@ Afterwards (CONFIRMED): test modules unloaded, `/lib/firmware/amvenc/` holds onl
   tears down the other's mapping. Before that fix the order "amvjpeg loaded, then amvenc loaded" was unsafe.
   `kmod/amvenc.c` now refuses to load or open while `amvjpeg` or `amvenc_v4l2` is loaded (`amvenc_hcodec_taken()`,
   the same `/sys/module` test as `hcodec_busy()`).
-- **The V4L2 module name** in `excl_mods` was a guess when this was written. hw14's real name is `amvenc_v4l2`,
+- **The V4L2 module name** in `excl_mods` was a guess when this was written. The real name (V4L2.md) is `amvenc_v4l2`,
   which the default already lists, so it needs no change. `meson_venc` stays as a guard for a future mainline driver.
 - Not tried: 4:4:4 output (refused, see above), RGBA and 10/12-bit input (refused), sizes above 1920x1088 (the vendor
   supports up to 8192; `max_w`/`max_h` raise the buffers), widths that are not a multiple of 16 (the padding code

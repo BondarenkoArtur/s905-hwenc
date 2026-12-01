@@ -31,18 +31,21 @@ sha256. The firmware patches here are text diffs, applied to that download.
   bitstream buffer use.
 - Constant QP, or a frame-level CBR rate control with a 1-second VBV (`henc -b`).
 - Optional SPS rewrite on the host (`henc -X`): Constrained Baseline flags, level 4.2
-  when needed, and a VUI with frame timing, so `-c copy` into MP4/FLV gets correct
-  timestamps.
+  when needed, and a VUI with frame timing, so `-c copy` into MP4/FLV gets the right
+  frame rate. For exact packet timestamps over long runs, give ffmpeg the input option
+  `-r 30` (STREAM-TIMESTAMPS.md).
 - Soak runs: 1800 frames at 720p and 3600 frames at 1080p with no timeout; a
   31-minute paced 1080p30 run.
 - A 60-minute live stream: 720p30 CBR 6 Mbit/s (`henc -p -X -g 60`, piped into ffmpeg
   `-c copy -f flv`) to an RTMP server. All 108,000 frames arrived. After
   start-up it never fell more than 39 ms behind real time, with zero decode errors and no
-  encoder timeout. The stream's timestamps ran 10 ppm short (36 ms over the hour). A public
+  encoder timeout. The stream's timestamps ran 10 ppm short (36 ms over the hour) because
+  of how ffmpeg 5.1 times a raw H.264 input; input `-r 30` instead of `-framerate 30`
+  fixes it, checked in a second 60-minute stream (STREAM-TIMESTAMPS.md). A public
   internet upload (Twitch, YouTube) was not tested.
 
-Measured on the S905L board (Xiph "Twitch" game clips; VMAF v0.6.1 computed on
-another machine against the decoded source):
+Measured on the S905L board (Xiph "Twitch" game clips; VMAF v0.6.1 computed off
+the device against the decoded source):
 
 | | hardware encoder | x264 on the same board |
 |---|---|---|
@@ -126,7 +129,7 @@ sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -q 28 -g 30           # con
 sudo tool/henc -W 1280 -H 720 -i in.nv12 -o out.h264 -b 4500 -r 30 -g 60 -X # CBR 4.5 Mbit/s
 ffmpeg -i src -f rawvideo -pix_fmt nv12 - \
   | sudo tool/henc -W 1280 -H 720 -i - -o - -b 6000 -r 30 -g 60 -p -X \
-  | ffmpeg -f h264 -framerate 30 -i - -c copy -f flv out.flv                # live-style pipe
+  | ffmpeg -f h264 -r 30 -i - -c copy -f flv out.flv                        # live-style pipe
 sudo rmmod amvenc
 ```
 
@@ -242,7 +245,7 @@ sudo insmod kmod/amvenc.ko fw_name=amvenc/h264_enc_mc_gxl_ionly.bin
 | `firmware/` | `fetch-and-verify.py` only; downloaded blobs stay out of git | 0BSD |
 | `data/charts/` | the website's chart data (numeric tables with exactly the plotted values) and `charts.py`, which draws the charts from them; see its `README.md` | GPL-2.0-or-later |
 | `dec/` | the mainline `meson_vdec` staging decoder from the board kernel's tree, with fixes for running it next to the encoder (shared DOS register lock, spurious-IRQ and STREAMOFF teardown fixes); provenance and build in `dec/README.md` | GPL-2.0-or-later (upstream notices); `Makefile`, `Kconfig`, `build.sh` GPL-2.0-only |
-| `patches/` | `decoder-hw21.patch` (the `dec/` changes against the upstream files) and `encoder-hw21.patch` (the matching `kmod/` and `v4l2/` changes) | as the files they patch |
+| `patches/` | `decoder-stability.patch` (the `dec/` changes against the upstream files) and `encoder-shared-registers.patch` (the matching `kmod/` and `v4l2/` changes, against those files as they were before the shared-register work). The published files already contain both; each patch's header says how to rebuild its base (`git apply -R`) | as the files they patch |
 
 ## Related work
 

@@ -1,4 +1,4 @@
-# HW20: ffmpeg HW decode -> HW encode, and 60 minutes of 1080p through ffmpeg h264_v4l2m2m (2026-11-28)
+# ffmpeg HW decode -> HW encode, and 60 minutes of 1080p through ffmpeg h264_v4l2m2m (2026-11-28)
 
 Stick: the S905L stick, Linux 6.12.114-ophub, Debian ffmpeg 5.1.9, stock ucode `h264_enc_mc_gxl.bin` (sha256 `9a2a1e62…`),
 `amvenc_v4l2.ko` built on the stick (sha256 `6b88f6c1…`; `v4l2/` and `kmod/` unchanged from the previous item).
@@ -58,7 +58,7 @@ average. That is not real time.**
 | item | value |
 |---|---|
 | module | `sudo insmod v4l2/amvenc_v4l2.ko` with default parameters (`copy_in=1`, `bs_kib=8192`), after the first reboot `busy_check=0` (see "What went wrong", item 4) |
-| encoder tuning | the V4L2 driver's built-in default: stock ucode, CBR table in the vendor layout with the vendor mode costs (TUNING.md `-T 1`), no HW7 register overrides (V4L2.md "Controls") |
+| encoder tuning | the V4L2 driver's built-in default: stock ucode, CBR table in the vendor layout with the vendor mode costs (TUNING.md `-T 1`), no STICK-REPORT.md register overrides (V4L2.md "Controls") |
 | ffmpeg encode options | `-c:v h264_v4l2m2m -b:v 6000k -g 60 -qmax 40` (QP range 18..40, GOP 60, CBR) |
 | user | the stick user, in group `video`: ffmpeg ran without sudo throughout. Only insmod, rmmod, dmesg and drop_caches used sudo |
 | sources (A) | the four REPORT.md mezzanines (x264 High, crf 12 / crf 6, 20 s, 600 frames, 30 fps): `csgo_1080.mkv` `1a6c19c7…` (61 Mbit/s), `csgo_720.mkv` `dcb0aa97…` (30 Mbit/s), `hs_1080.mkv` `debf7005…` (13 Mbit/s), `hs_720.mkv` `04c2b60c…` (7.8 Mbit/s) |
@@ -342,7 +342,7 @@ path working once, by accident.
 ## Files
 
 The test scripts are not published: a stick helper (`h.sh`: preflight, dead-man arm/disarm, build, format probe,
-load/unload, decode, md5, decode -> encode, soak), HW19's detached token-checked dead-man (900 s stale heartbeat;
+load/unload, decode, md5, decode -> encode, soak), the integration smoke harness's detached token-checked dead-man (900 s stale heartbeat;
 unloads, never reboots), a V4L2 format/size lister, the decode -> encode batch, the Test B run and 5-s monitor, the
 1-s memory/temperature/RSS sampler, the off-stick crash logger, the staging script, the Test B segment pull, analysis
 and VMAF scripts, and a per-frame type, size and slice-QP parser for Annex-B streams (positive control: a 720p

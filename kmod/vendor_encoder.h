@@ -85,12 +85,12 @@
 			HDEC_L5(); \
 		else if (level == 6)  \
 			HDEC_L6(); \
-		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0x7fff << 12); /* HW21b */ \
+		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0x7fff << 12); \
 	} while (0)
 
 #define hvdec_clock_disable() \
 	do { \
-		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0); /* HW21b */ \
+		shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0); \
 		WRITE_HHI_REG_BITS(HHI_VDEC_CLK_CNTL,  0, 24, 1); \
 	} while (0)
 

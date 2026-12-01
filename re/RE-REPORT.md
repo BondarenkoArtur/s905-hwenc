@@ -1,4 +1,4 @@
-# HW4: static RE of the GXL AMRISC H.264 encoder ucode, and where the intra/inter MB decision lives (2026-11-27)
+# Static RE of the GXL AMRISC H.264 encoder ucode, and where the intra/inter MB decision lives (2026-11-27)
 
 **Scope.** Static reverse engineering only; no hardware access in this phase. Nothing here is
 confirmed on hardware yet; the one-word patch proposed at the end is what a stick test would need.
@@ -10,7 +10,7 @@ and the "mixed result" selection logic, parameterised by a handful of HCODEC com
 (`IE_WEIGHT`, `SAD_CONTROL_0/1`, `ME_WEIGHT`, `V3_F_ZERO_CTL_0/1`, `V4_FORCE_SKIP_CFG`). The ucode
 only *forwards* those comparator values from host-filled local memory into the registers; it never
 branches on an IE-SAD-vs-ME-SAD comparison. So the bitrate floor is set by those registers and the
-host `ADV_CONFIG` enable bits, and the decisive experiment is HW3's one-field host register sweep,
+host `ADV_CONFIG` enable bits, and the decisive experiment is the host-side tuning's one-field host register sweep,
 which is equivalent to any ucode-side weight change. See **"Where the decision is"** and
 **"What this means for the floor"** below.
 
@@ -145,7 +145,7 @@ measured gxtv as giving the same floor, which tells us `V3_F_ZERO_CTL` alone doe
 ## 5. Ranked mode-decision candidates (the registers that bias intra vs inter)
 
 All are programmed by both the host (`avc_prot_init`) and the ucode (block 2473-2498); sweeping them
-host-side (HW3) is equivalent to patching the ucode's forwarded value. The floor problem is *too much
+host-side (TUNING.md) is equivalent to patching the ucode's forwarded value. The floor problem is *too much
 intra in P frames*, so the win direction is to make intra costlier or inter/skip cheaper.
 
 1. **`SAD_CONTROL_1` me_sad_offset_INTER (bits 15:0) and `ME_WEIGHT`** — the inter cost offset. Lower
@@ -177,7 +177,7 @@ ucode writes exactly what the host puts in them. Therefore:
 > local memory that the host does not populate with the request weights. So a host-side sweep of
 > those specific registers will likely show no effect (matching REPORT.md's null adjusted-QP result);
 > the registers that a host sweep *can* move are the ones the ucode never touches. §8 gives the exact
-> split and what HW3 must change.
+> split and what the host-side tuning must change.
 
 ## 7. Proposed stick test (one-word ucode patch)
 
@@ -200,7 +200,7 @@ known-good blob):
   flow and should not hang. Standard recovery applies (close, unload, reload
   known-good, one-frame encode).
 
-## 8. How the comparator registers are programmed: host vs ucode, and what HW3 must change
+## 8. How the comparator registers are programmed: host vs ucode, and what the host-side tuning must change
 
 This section answers the three questions about block 2473-2498 and the local-memory slots 0xf0-0xf5.
 Everything here is static; none of it is stick-confirmed. Confidence is marked per claim.
@@ -271,7 +271,7 @@ mechanism was identified in the ISA, but one cannot be fully excluded.)
   values into `IE_WEIGHT`/`SAD_CONTROL_0`, i.e. a near-zero intra penalty → intra almost always wins →
   the observed intra-heavy P frames and the ~9-10 Mbit/s floor. A stick readback (below) settles it.
 
-### 8.5 What HW3 must change (Q3)
+### 8.5 What the host-side tuning must change (Q3)
 
 1. **First, read it back on the stick (cheap, decisive).** Read `IE_WEIGHT`, `SAD_CONTROL_0`,
    `SAD_CONTROL_1`, `ME_WEIGHT` **immediately after** a P-frame encode (not just after

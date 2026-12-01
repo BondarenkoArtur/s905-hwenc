@@ -4,7 +4,7 @@
 # Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
 # Result-sha256: 7f45ddaa52115f6eaad4df2c1be890940ad473c9e747f7643017c3290fbe8e29
 # Result-words-used: 2604 of 4096
-# Description: HW4 section 7 patch, converted from the HW4 one-word binary patch (not published): the mtsp SAD_CONTROL_0 at @2482 becomes nop.
+# Description: RE-REPORT.md section 7 patch, converted from that analysis's one-word binary patch (not published): the mtsp SAD_CONTROL_0 at @2482 becomes nop.
 # Description: RE2 section 6 rates it not worth doing; kept only as a conversion example.
 --- a/h264_enc_mc_gxl.s
 +++ b/h264_enc_mc_gxl.s

@@ -1,4 +1,4 @@
-# HW3: host-side tuning of the GXL encoder's intra/inter and skip decisions (2026-11-27)
+# Host-side tuning of the GXL encoder's intra/inter and skip decisions (2026-11-27)
 
 **Result: the win bar is not met. There is a real improvement, and the matrix is reproducible.**
 
@@ -24,7 +24,7 @@ VMAF v0.6.1, PSNR (6Y+U+V)/8 and SSIM were computed on the Mac (libvmaf 3.2.1) a
    The ucode copies these from the host's CBR table in DRAM into `IE_WEIGHT`, `SAD_CONTROL_0/1`, `ME_WEIGHT` and `V3_F_ZERO_CTL_0/1`.
    - The copy happens during the frame, so host writes to those registers are overwritten.
    - Opposite cost changes move P-frame intra from 0% to 98%.
-   - See the discriminator sweep below. The firmware RE (hw4 RE-REPORT §8, RE2-REPORT §3) reached the same conclusion statically.
+   - See the discriminator sweep below. The firmware RE (RE-REPORT §8, RE2-REPORT §3) reached the same conclusion statically.
 2. **henc's table was wrong.** It, like devkeviny/meson-gxl-codecs, filled the whole table with the QP byte.
    That made every cost `QP·0x0101`, which is `0x2a2a` at QP 42, so the vendor's bias towards inter was lost.
    The vendor layout (`-T 1`) cuts fixed-QP-42 bitrate by 16% on the 120-frame clip and by 16% on the full clip, at about −1 VMAF.
@@ -75,7 +75,7 @@ sudo tool/henc ... -T 1 -Q 18:46
   - 120-frame sweeps: the first 120 frames of the CS:GO 1080p30 mezzanine as raw NV12 (sha256 `8528f748…`).
   - Confirmation: the full 600 frames, decoded from `csgo_1080.mkv` (`1a6c19c7…`) and piped in.
   - GOP 60 (2 s). Fixed QP unless the run says `-b`.
-- **Module**: `amvenc.ko` with the tuning hook (the hw3 tuning-hook build; a later change adds four readback registers for the idea-1 runs).
+- **Module**: `amvenc.ko` with the tuning hook (the tuning-hook build; a later change adds four readback registers for the idea-1 runs).
   - `ovr_reg/ovr_val/ovr_mask` write registers right before `ENCODER_STATUS = cmd`, after all vendor per-frame programming.
   - `rb_before`/`rb_after` read 24 (later 28) registers just before start and just after the frame for frame `rb_frame` (1, the first P frame).
   - All defaults keep the old behaviour.
@@ -314,7 +314,7 @@ The reference is `r_ref` (7923 kbit/s, VMAF 73.95). `r_skipline0` timed out at f
 ### RE2 ideas 1 and 4: the ucode's MB-level CBR (120 frames, base QP 38)
 
 Setup:
-- Buffer from `mkcbr.py` (not published), copied from hw4 `re/tools/mkcbr.py`: table *t* QP = 38 + (t − 8), vendor costs, and 240 region targets for 6000 kbit/s (3.06 B/MB, about 25 KB/frame).
+- Buffer from `mkcbr.py` (not published), copied from `re/tools/mkcbr.py` of the first static analysis (RE-REPORT.md): table *t* QP = 38 + (t − 8), vendor costs, and 240 region targets for 6000 kbit/s (3.06 B/MB, about 25 KB/frame).
 - `SCRATCH_G` = 0x8c020004 and `SCRATCH_J` = 0x00060006, written on every frame (`ovr_on=0`).
 - `--flat` is the control (all tables at QP 38).
 - `shape` adds tables 12-15 cost steps (+0x200 F-zero and I4, +0x100 ME per table).

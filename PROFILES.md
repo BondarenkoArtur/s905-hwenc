@@ -25,7 +25,7 @@ Source trees were downloaded locally (not in this repository). The sources are l
 Main finding: the profile tools are not where the bitrate goes. x264 ultrafast turns off CABAC, B-frames, the 8x8
 transform, extra references and even deblocking, which leaves it with fewer tools than this hardware. Yet the hardware needs **1.3–1.8x
 ultrafast's bitrate** on CS:GO for the same VMAF (REPORT.md). The loss is in mode decision, motion search and rate control,
-which the HW3/HW5 tuning work targets. CABAC, if it turns out to exist, would add about 9–14% on top of that.
+which the host-side tuning (TUNING.md) and the ucode analysis (RE2-REPORT.md) target. CABAC, if it turns out to exist, would add about 9–14% on top of that.
 
 ---
 
@@ -191,7 +191,7 @@ delete any extra file under `/lib/firmware/amvenc/`. A hard hang means a replug.
   Either is the "absent" answer.
 - Risk: an encode timeout is handled by the driver. An unknown VLC command stalling the bus is unlikely but possible, so
   a replug is the worst case.
-- If it is ambiguous: have the kmod read back regs 0x1d60–0x1d64 after a frame (hw3's `rb_regs` list) and compare with
+- If it is ambiguous: have the kmod read back regs 0x1d60–0x1d64 after a frame (the `rb_regs` list of the host-side tuning) and compare with
   a known R/W register. Do not poke them with `/dev/mem` while the HCODEC is powered down: DOS register access with the
   clock off can hang the bus (INFERRED).
 

@@ -1,4 +1,4 @@
-# HW11: the QDCT↔VLC throttle on the stick: live GXL ucode vs ucode A (2026-11-27)
+# The QDCT↔VLC throttle on the stick: live GXL ucode vs ucode A (2026-11-27)
 
 ## Result
 

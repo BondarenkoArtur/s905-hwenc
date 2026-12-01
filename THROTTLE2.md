@@ -1,4 +1,4 @@
-# HW15: a cheaper QDCT↔VLC throttle for the stock GXL encoder ucode (2026-11-27)
+# A cheaper QDCT↔VLC throttle for the stock GXL encoder ucode (2026-11-27)
 
 ## Result
 
@@ -8,10 +8,10 @@
     up to 450 KB, and in a 30-minute soak at henc's default CBR settings, the setting where A failed 6 of 6 runs
     (§3, §5).
   - Hearthstone (static): +5.1% at 1080p QP 30, +16.2% at 1080p CBR 6000, +4.0% at 720p QP 30, +18.5% at 720p
-    CBR 6000. CS:GO: +0.3-0.7%. Ranges separate from stock in 7 of 8 comparisons (§4). HW11 measured A at +5.6%,
+    CBR 6000. CS:GO: +0.3-0.7%. Ranges separate from stock in 7 of 8 comparisons (§4). THROTTLE.md measured A at +5.6%,
     (no completed run), +4.1% and +20.7% on the same Hearthstone cases.
   - On IDR pictures its output is byte-identical to stock; at fixed QP 30 on Hearthstone 1080p the whole stream
-    is (sha256 `4be602ba4033…`, the same file HW11 got from stock and from A). Everywhere else it is within stock's
+    is (sha256 `4be602ba4033…`, the same file THROTTLE.md got from stock and from A). Everywhere else it is within stock's
     own run-to-run variation (§6).
 - **`lead2`** (QDCT may run 2 MBs ahead instead of 1) is equally fast and also passed every safety case, but it
   changes IDR pictures slightly (sizes up to +0.3% at 720p QP 30, PSNR equal), so it is the second choice.
@@ -19,7 +19,7 @@
   `lead4` failed 35 runs (CONFIRMED). So the throttle, not CoreELEC's other change to ucode A, is what keeps big
   IDRs safe (CONFIRMED by this A/B; THROTTLE.md had it as Inferred).
 - **All 35 hangs stopped with VLC at MB x = 62 or 118**, one MB before the two points where the ucode swaps its
-  64-MB top-neighbour cache at 1080p (x = 63 and the row end, x = 119). HW11's 10 ucode-A hangs were all at x = 62
+  64-MB top-neighbour cache at 1080p (x = 63 and the row end, x = 119). THROTTLE.md's 10 ucode-A hangs were all at x = 62
   too. INFERRED: the hazard is QDCT/intra running more than 2 MBs ahead of VLC into an IDR cache swap (lead 4
   fails, lead 3 untested). No P picture ever hung, even with no throttle.
 - **Moving the hand-over into the interrupt handler alone (`fast1`) gains nothing** (within ±1% of stock
@@ -89,8 +89,8 @@ the table.
 
 Method (stick harness, not published): one module load per point, labels alternating inside each point so stock and
 candidates run under the same conditions; 2 repeats (3 for the CBR case). The ucode file, `fw_name`, `fw_iface`
-and `fw_crc` are checked before every run. Inputs are byte-identical to HW11's (same sha256).
-`hs30`/`cs30` = the first 30 frames of HW11's 300-frame clips. `alt` = a
+and `fw_crc` are checked before every run. Inputs are byte-identical to THROTTLE.md's (same sha256).
+`hs30`/`cs30` = the first 30 frames of THROTTLE.md's 300-frame clips. `alt` = a
 scene-cut clip: Hearthstone and CS:GO frames alternating, so every P frame is a full scene change
 and codes like an I frame.
 
@@ -135,7 +135,7 @@ ok runs / runs per point (every run that did not time out also produced all its 
 | N0 | 13 | 3 |
 
 Rows (y) varied from 4 to 58. `MPC_E` was 2300-2601 in every case: the base-level main loop and the RC code it
-calls (`rc_long_step` 2300), the same idle state HW11 saw for ucode A. INFERRED: VLC waits for an MB the QDCT/intra
+calls (`rc_long_step` 2300), the same idle state THROTTLE.md saw for ucode A. INFERRED: VLC waits for an MB the QDCT/intra
 pipeline never delivers. That happens only when QDCT is far enough ahead to make the intra engine need top-row
 entries past the window before VLC (at x = 62) reaches the swap at 63 (or the row-end swap at 119). With lead 2
 the engine never gets that far; with lead 4 it does. The exact silicon condition is not proven.
@@ -144,9 +144,9 @@ the engine never gets that far; with lead 4 it does. The exact silicon condition
 
 Encoder-only fps (henc hw-wait fps), median and range of 3 alternating rounds (each round loads
 every ucode once, in the order S0 F1 D2 IO), 300 frames from a file on eMMC, GOP 60. "sep" = the IO and S0 ranges
-do not overlap. The last column is HW11's ucode A against stock on the same clips (THROTTLE.md).
+do not overlap. The last column is ucode A against stock on the same clips (THROTTLE.md).
 
-| clip | mode | S0 stock | F1 | D2 | IO | IO/S0 | ranges | A/stock (HW11) |
+| clip | mode | S0 stock | F1 | D2 | IO | IO/S0 | ranges | A/stock (THROTTLE.md) |
 |---|---|---|---|---|---|---|---|---|
 | Hearthstone 1080p | QP 30 | 37.6 (37.6-37.6) | 37.6 (37.6-37.6) | 39.5 (39.5-39.5) | 39.5 (39.5-39.5) | **1.051** | sep | 1.056 |
 | Hearthstone 1080p | CBR 6000 | 50.1 (50.1-50.1) | 50.0 (50.0-50.0) | 58.1 (57.9-58.1) | 58.2 (58.2-58.2) | **1.162** | sep | A 0/3 completed |
@@ -158,18 +158,18 @@ do not overlap. The last column is HW11's ucode A against stock on the same clip
 | CS:GO 720p | CBR 6000 | 65.9 (65.8-66.3) | 66.1 (65.9-66.1) | 66.2 (66.2-66.4) | 66.1 (66.1-66.2) | 1.003 | overlap | 1.008 |
 
 - IO and D2 are within 0.1 fps of each other everywhere, and IO recovers almost all of A's gain. The largest gap
-  is Hearthstone 720p CBR (IO 1.185, A 1.207); 720p runs spread by up to 2.9 fps in HW11, and IO's extra r4 run
+  is Hearthstone 720p CBR (IO 1.185, A 1.207); 720p runs spread by up to 2.9 fps in THROTTLE.md, and IO's extra r4 run
   there measured 132.2 fps, A's median.
 - F1 is within ±1% of stock everywhere, so the main-loop hand-over is not the cost.
-- Stock reproduced HW11's numbers (37.4/50.0/30.9/30.5/81.1/109.6/68.2/66.5) to within 1%.
-- All-IDR sweeps (first run): 79.4-80.5 fps for every ucode: I pictures do not gain, as HW11 found for A. The `alt`
+- Stock reproduced THROTTLE.md's numbers (37.4/50.0/30.9/30.5/81.1/109.6/68.2/66.5) to within 1%.
+- All-IDR sweeps (first run): 79.4-80.5 fps for every ucode: I pictures do not gain, as THROTTLE.md found for A. The `alt`
   scene-cut clip: 29.2-29.5 fps for every ucode (those P frames are ME-bound).
 - The first run gave the same Hearthstone 1080p CBR picture: S0 50.2, F1 50.0, D2 58.1-58.2, IO 58.2.
 
 ## 5. Soak: `ionly`, 30 minutes (CONFIRMED)
 
 Hearthstone 1080p looped, CBR 6000 with henc's **default qmin 18** (`-Q 18:51`), the setting where ucode A failed 6
-of 6 runs and where HW11 could only soak A with qmin 22. Unpaced, chunks of 3000 frames, a niced 3-thread ffmpeg
+of 6 runs and where THROTTLE.md could only soak A with qmin 22. Unpaced, chunks of 3000 frames, a niced 3-thread ffmpeg
 decoding each chunk in the background, a 30 s monitor.
 
 | | IO |
@@ -179,13 +179,13 @@ decoding each chunk in the background, a 30 s monitor.
 | driver timeouts | **0** |
 | encoder fps per chunk: first (no decoder yet) / median (range) | 58.8 / 49.2 (48.5-58.8) |
 | henc CPU, median | 70% of one core |
-| temperature | 62-86 °C, median 83 (CPU throttling at the 80 °C trip, as in HW11) |
+| temperature | 62-86 °C, median 83 (CPU throttling at the 80 °C trip, as in THROTTLE.md) |
 | MemAvailable / CmaFree / henc RSS | 396-690 MB / 5-57 MB / 4064-4084 kB, flat |
 
 - **1,100 IDR pictures, 1,056 of them above 300 KB, the largest 347,269 bytes, down to QP 19** (henc's per-frame
   CSVs): the size band where ucode A hung within a few frames (THROTTLE.md: HS QP 19 IDR, about 347 KB).
 - The fps are a stability record, not a speed comparison (background decode at 94% of 4 cores, thermal throttling).
-- CmaFree fell to 5 MB at its lowest with the encoder's 20 MiB buffer allocated and ffmpeg decoding (HW11's soak
+- CmaFree fell to 5 MB at its lowest with the encoder's 20 MiB buffer allocated and ffmpeg decoding (THROTTLE.md's soak
   did not log CMA). Nothing failed, but the margin is thin; worth watching for the V4L2 work.
 
 ## 6. Output equivalence (CONFIRMED: PSNR against the raw input, decode check)
@@ -195,7 +195,7 @@ Every scored output (186 files) decoded with all its frames and no ffmpeg error 
 - **IO and F1 keep stock's IDR pictures byte for byte**: identical sha256 to S0 wherever S0 itself repeated
   (hs30 QP 19/18/16/14, cs30 QP 20/18/16 and more).
 - **IO at fixed QP 30 on Hearthstone 1080p: all 3 runs `4be602ba4033…`, 1,775,653 bytes**, the same file as F1,
-  as 2 of 3 stock runs here and as HW11's stock and ucode-A runs. So unthrottled P pictures produce the same
+  as 2 of 3 stock runs here and as THROTTLE.md's stock and ucode-A runs. So unthrottled P pictures produce the same
   bitstream as throttled ones on this clip.
 - Elsewhere outputs vary run to run for every ucode, stock included (the known variation, FIRMWARE2.md). Across
   ucodes, PSNR medians agree within 0.007 dB on every clip and mode:
@@ -224,18 +224,18 @@ Every scored output (186 files) decoded with all its frames and no ffmpeg error 
    ```
 3. Why `ionly` over `lead2`: the same speed; IDR pictures are stock's bytes, which is where every hang happened;
    its P pictures run the same way as ucode A's (RE2 §2.4: A's only other GXL difference is in the I-picture
-   feed), and P pictures never hung, not with A (63,000 frames in HW11's soak) and not here with no throttle at all.
+   feed), and P pictures never hung, not with A (63,000 frames in THROTTLE.md's soak) and not here with no throttle at all.
    `lead2` changes IDR decisions and sits one step from `lead4`, which hangs.
 4. Why not a default change yet (INFERRED risk): two clips and their mix, one 30-minute soak, and the hang
    mechanism is located but not proven. A P picture with mostly intra MBs at very low QP is covered only by the
    scene-cut clip (2 runs per point).
 5. Next, if wanted: a longer `ionly` soak on other content; a `lead3` data point; a register dump at the hazard
-   (hw13's timeout dump) to confirm the cache-swap mechanism; the same IDR sweep at 720p.
+   (the timeout dump of the hardening build, HARDEN.md) to confirm the cache-swap mechanism; the same IDR sweep at 720p.
 
 ## 8. Stick changes and rollback (CONFIRMED)
 
 - Each hardware run armed a detached dead-man (300 s stale heartbeat) before any candidate was installed. It never fired.
-- Candidates were installed as `hw15_*.bin` and loaded only through `fw_name`; `amvenc.ko` `e08f8023…` and henc
+- Candidates were installed under their own firmware file names and loaded only through `fw_name`; `amvenc.ko` `e08f8023…` and henc
   `5971f810…` were not changed. The second run installed only fast1, lead2 and ionly.
 - **Disk full, first run:** the root filesystem filled to 100% with sweep outputs (1.4 GB) for about two minutes.
   Seven runs from that window wrote truncated or empty outputs and are voided; every point was rerun.

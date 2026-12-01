@@ -1,13 +1,12 @@
-# HW7: stick experiments with the GXL encoder ucode (R1-R5 checks, HW6 patches) (2026-11-27)
+# Stick experiments with the GXL encoder ucode (R1-R5 checks, ASM-REPORT.md patches) (2026-11-27)
 
 ## Result
 
 - **The 6000 kbit/s CBR win bar (≤6300 kbit/s at VMAF ≥73.9 on the full 600-frame CS:GO 1080p clip) is
-  NOT met.** The best result is the HW3 host setting with the QP cap at 40: **8060 kbit/s at VMAF 73.75**.
+  NOT met.** The best result is the host-tuning setting with the QP cap at 40: **8060 kbit/s at VMAF 73.75**.
   With TUNING.md's cap of 46 it is 7202 kbit/s at VMAF 63.13. The old path (T0) gives 10261 kbit/s at
   VMAF 73.89. No patch moves these numbers (§6).
-- **R1-R5:** all five read-only checks ran on the stock blob. R1, R3 (with the prediction as corrected by
-  an independent review), R4 and R5 came out as predicted; R2 reads `0x0000fff1`, which only settles the combined
+- **R1-R5:** all five read-only checks ran on the stock blob. R1, R3 (with the corrected prediction), R4 and R5 came out as predicted; R2 reads `0x0000fff1`, which only settles the combined
   register-width/sign behaviour (§1).
 - **All four patched blobs load, run and decode cleanly** through `fw_name`, with stock reloaded around
   every patched run. None of them changes rate-distortion:
@@ -20,8 +19,8 @@
   - `gxl-mesub-host`: with the host writing the 7 stock values it is indistinguishable from stock
     (bytes, PSNR, VMAF, MB mix). Of 23 one-field changes to the 7 registers, 22 are RD-neutral within the
     control spread (±0.2% equal-VMAF rate). `MERGE_CTL[11:0] = 0` hangs the encoder (recovered).
-- `gxl-nop-sadctl0-w2482` was not run, as an independent review recommended.
-- Extra (suggested by an independent review): SAD-weighted MB-level region targets, built from the per-MB dump as the vendor
+- `gxl-nop-sadctl0-w2482` was not run (deliberately skipped).
+- Extra: SAD-weighted MB-level region targets, built from the per-MB dump as the vendor
   does, beat uniform targets by about 5 VMAF at equal rate, but stay 16–23% worse than plain fixed QP
   (§7).
 - Rollback is complete (§8): module unloaded, only the stock blob in `/lib/firmware/amvenc`, test media
@@ -29,7 +28,7 @@
 
 ## Setup and method (applies to every section)
 
-- Stick (S905L), Linux 6.12.114-ophub. `kmod/amvenc.ko` and `tool/henc` from this repository (the HW3
+- Stick (S905L), Linux 6.12.114-ophub. `kmod/amvenc.ko` and `tool/henc` from this repository (the host-side tuning
   changes included); module sha256 `e08f8023…` for every run in this report.
 - Added for these experiments, all off by default:
   - kmod: readback of `MPC_E` ×4, `MCPU_INTR_MSK`, `HENC_SCRATCH_2`/`_N` and the seven `ME_SUB_*`
@@ -40,9 +39,9 @@
   - henc: `-D PFX` writes the per-MB info buffer (offset 0x1300000, 0xa0000 B) and the CBR buffer
     (0x2000 B) from the existing coherent mapping after frames 0 and 1 and before close, and samples
     `diag`; `-A kbps -R n [-I k]` builds SAD-weighted region targets (§7). No `/dev/mem`.
-- The HW7 harness scripts named in this report (`run.sh`, `load.sh`, `deadman.sh`, `vmaf_mac.sh`,
+- The harness scripts named in this report (`run.sh`, `load.sh`, `deadman.sh`, `vmaf_mac.sh`,
   `analyze.py`, `gate.py`, `dumpchk.py` and the batch scripts) are not published.
-- Harness `run.sh` (a copy of HW3's tuning harness):
+- Harness `run.sh` (a copy of the host-side tuning harness):
   - refuses to run unless the loaded module's `fw_name` is the one expected and its `fw_crc` equals the
     crc32 of that file;
   - refuses duplicate run names;
@@ -54,7 +53,7 @@
 - `load.sh` reloads the module with one blob and runs a sequence-header-only encode.
 - Input: the first 120 frames of the CS:GO 1080p30 mezzanine as raw NV12 (`c120.nv12`, sha256 `8528f748…`,
   the same as TUNING.md), or the full `csgo_1080.mkv` (sha256 `1a6c19c7…`) decoded on the fly for 600 frames.
-- "HW3 best" = `-T 1` with `ovr_reg 0x1f6c=0x40/0xfff` (V3_SKIP_CONTROL force_skip_sad_0) and
+- "tuning best" = `-T 1` with `ovr_reg 0x1f6c=0x40/0xfff` (V3_SKIP_CONTROL force_skip_sad_0) and
   `0x1f50=0x00080040` (ME_SAD_ENOUGH_01), on P frames (`ovr_on=1`), GOP 60.
 - Metrics on the Mac by `vmaf_mac.sh`: VMAF v0.6.1 (libvmaf 3.2.1), PSNR (6Y+U+V)/8 and float SSIM
   against the decoded mezzanine. It rescores every file on every call (no cache), refuses a
@@ -67,7 +66,7 @@
   module reloaded for every leg. The ME_SUB sweep ran on one load of the patched blob against a patched
   control that had first been shown equal to stock (§5).
 - Equal-VMAF rate is log-linear interpolation between adjacent measured points (`rate_at` in `analyze.py`,
-  the same rule as HW3's RD script).
+  the same rule as the host-side tuning's RD script).
 - Totals over the 129 recorded runs: one module build (sha256 `e08f8023…`) for all of them; media
   `8528f748…` (121 runs) or `1a6c19c7…` (8); 0 decode error lines; 5 timeouts, all in the tests that
   were expected to hang or did hang (§3, §5, §8); SoC 52–67 °C.
@@ -93,7 +92,7 @@ Runs `r_t0_rb0`, `r_t0_rb1` (henc default table, readback after frame 0 = IDR an
 |---|---|---|---|
 | R1 `MPC_E` while idle | 2569–2603 (word indices, main loop) | 36 live samples with the device open between commands and before close: 0xa09–0xa20 = **2569–2592**; `pcwhere.py`: `main_loop`. The 8 readbacks right after each frame are in the same range | **CONFIRMED**: `MPC_E` counts words, and the idle PC is the main loop |
 | R2 `MCPU_INTR_MSK` after load (`movi r0,#0xfff1` at 10–12) | `0xfffffff1` if the register is 32 bits wide | **`0x0000fff1`** in every sample (before and after frames, and live) | The read value is CONFIRMED. It does **not** settle `movi` sign extension: the register may implement only 16 bits. Report as combined width/sign behaviour. Static hint only: the ucode follows `movi rX,#0xffff` with `movhi rX,#0` in 7 places (e.g. @427–428), which is needed only if `movi` sign-extends. Not proven |
-| R3 RC state with henc's own table | as corrected by an independent review: `SCRATCH_H` = 0x1c00, `VLC_TOTAL_BYTES − SCRATCH_J` small and ≥ 0 | `SCRATCH_H` = **0x1c00** after the IDR and after the P frame, both tables. `TOTAL − J` = **9 B** (IDR, `-T 0`), **12 B** (P, `-T 0`), **13 B** (P, `-T 1`). `SCRATCH_G` = 0x8c020004 before and after (the vendor path already sets CBR_CTL) | **CONFIRMED** as corrected. Inferred: the 9–13 B are the bytes written after the last MB-done interrupt (slice trailing bits, last MB) |
+| R3 RC state with henc's own table | corrected prediction: `SCRATCH_H` = 0x1c00, `VLC_TOTAL_BYTES − SCRATCH_J` small and ≥ 0 | `SCRATCH_H` = **0x1c00** after the IDR and after the P frame, both tables. `TOTAL − J` = **9 B** (IDR, `-T 0`), **12 B** (P, `-T 0`), **13 B** (P, `-T 1`). `SCRATCH_G` = 0x8c020004 before and after (the vendor path already sets CBR_CTL) | **CONFIRMED** as corrected. Inferred: the 9–13 B are the bytes written after the last MB-done interrupt (slice trailing bits, last MB) |
 | R4 region targets under henc | all zero | CBR buffer 0x800–0x9ff and 0xa00–0x1fff are **all zero** after frames 0 and 1 and at close, for `-T 0` and `-T 1` | **CONFIRMED** |
 | R5 dump layout | raster records, 24 B apart | see below | **CONFIRMED** |
 
@@ -144,7 +143,7 @@ Phase A (sequence-only, then 1 and 2 frames, QP 30; readback after the last fram
   the QDCT ISR runs 68 more times, once per MB row, which fits RE2 §2.1's bit-2 ME-row event (inferred).
 - Idle PCs with the heartbeat blob: 0xa0f–0xa26, the main loop moved by the inserted words.
 
-Phase B, overhead: stock → heartbeat → stock ×3, 120 frames, QP 38, HW3 best.
+Phase B, overhead: stock → heartbeat → stock ×3, 120 frames, QP 38, tuning best.
 
 | | kbit/s | total time in the encode ioctl, 120 frames | mean per P frame |
 |---|---|---|---|
@@ -170,7 +169,7 @@ passes. It was never needed: both logs say "marker present, nothing to do".
   ME had finished 65 rows. So VLC, QDCT and ME stopped together near the bottom of the picture, and the
   ucode waits in `mb_done_P` for VLC to leave state 8. Not checked: whether `ME_SKIP_LINE = 0` disables the
   last rows' search or the stall depends on content.
-- The timeout frame is not deterministic: frame 4 in HW3, 11 and 7 here, same input.
+- The timeout frame is not deterministic: frame 4 in the host-side tuning, 11 and 7 here, same input.
 - Both recoveries worked: light reset, `rmmod`, `insmod` of stock, a one-frame and a two-frame encode.
 - `OVR-MISMATCH` in these two log lines is expected: `ovr_applied` also counts the P frame that timed out,
   which has no CSV row.
@@ -178,7 +177,7 @@ passes. It was never needed: both logs say "marker present, nothing to do".
 ## 4. `gxl-mesub-refmv4`
 
 Stock → refmv4 → stock ×3; each leg runs q39, q41 and CBR 6000 (`-b 6000 -r 30 -Q 18:46`, start QP 30),
-120 frames, HW3 best. Readback after frame 1: stock `ME_SUB_REF_MV_CTL` = 0x0235120e, refmv4 = **0x0435120e**
+120 frames, tuning best. Readback after frame 1: stock `ME_SUB_REF_MV_CTL` = 0x0235120e, refmv4 = **0x0435120e**
 (CONFIRMED that the patch reaches the register). All 27 runs: 0 decode errors, 0 timeouts, 120/120 frames,
 `ovr_applied` 118/118.
 
@@ -199,7 +198,7 @@ but tiny effect is possible. It is far too small to matter, and CBR shows nothin
 
 ### 5a. Control: the patched blob with the 7 stock values written by the host
 
-Stock (HW3 best) → mesub-host (HW3 best + `0x1f59=0x00005333 0x1f5a=0x0235120e 0x1f5b=0x50200000
+Stock (tuning best) → mesub-host (tuning best + `0x1f59=0x00005333 0x1f5a=0x0235120e 0x1f5b=0x50200000
 0x1f5c=0xc0600040 0x1f5d=0x60205018 0x1f5e=0x30090603 0x1f5f=0x0700c013`, 9 of 16 override slots) → stock,
 three times, q39/q40/q41, 120 frames. 27 runs, all clean.
 
@@ -268,12 +267,12 @@ of q39/q40/q41: 7270/72.72, 6810/69.80, 6533/67.32) at the run's own VMAF.
   harness recovered, reloaded the patched blob, and the sweep went on. So the hardware does read at
   least this register (CONFIRMED), and a zero there is unsafe.
 - Inferred: on this content and at this QP, the sub-pel/merge stage these registers tune is not what
-  limits the encoder. HW3 found the limit in the mode decision and skip thresholds.
+  limits the encoder. The host-side tuning found the limit in the mode decision and skip thresholds.
 
 ## 6. The 6000 kbit/s CBR win bar (full 600-frame clip)
 
 CBR `-b 6000 -r 30`, GOP 60, start QP 30, with the same QP cap for both settings.
-T0 = henc's old table, no overrides (the REPORT.md path). Best = HW3 best. 8 runs, 600/600 frames decoded,
+T0 = henc's old table, no overrides (the REPORT.md path). Best = tuning best. 8 runs, 600/600 frames decoded,
 0 decode errors, 0 timeouts, `ovr_applied` 590 = P encodes.
 
 | qmax | T0 kbit/s | T0 VMAF / PSNR / SSIM | best kbit/s | best VMAF / PSNR / SSIM | best: P frames at qmax | VBV overflows T0 / best |
@@ -283,15 +282,14 @@ T0 = henc's old table, no overrides (the REPORT.md path). Best = HW3 best. 8 run
 | 44 | 9701 | 62.11 / 32.20 / 0.8834 | 7316 | 66.40 / 32.77 / 0.8937 | 70.7% | 501 / 246 |
 | 46 | 9628 | 56.97 / 31.34 / 0.8593 | 7202 | 63.13 / 32.26 / 0.8795 | 69.5% | 516 / 243 |
 
-- **The win bar is not met.** No setting tested in HW7 delivers ≤6300 kbit/s at VMAF ≥73.9 at a 6000 kbit/s
-  target. The closest is HW3 best with qmax 40: **8060 kbit/s at VMAF 73.75**, 1.34× the target and just
+- **The win bar is not met.** No setting tested here delivers ≤6300 kbit/s at VMAF ≥73.9 at a 6000 kbit/s
+  target. The closest is tuning best with qmax 40: **8060 kbit/s at VMAF 73.75**, 1.34× the target and just
   under the VMAF bar. Raising qmax lowers the rate but VMAF falls faster; at qmax 46 it is 7202 kbit/s at VMAF 63.1.
 - Best is better than T0 at every equal qmax: 21–25% fewer bits and higher VMAF from qmax 42 up (about
   equal VMAF at qmax 40). T0 pins 98–99% of P frames at the cap.
-- Both HW3 reference points reproduce to the kbit/s: T0 qmax 40 = 10261 (REPORT.md 10264–10266, VMAF 73.87),
+- Both host-tuning reference points reproduce to the kbit/s: T0 qmax 40 = 10261 (REPORT.md 10264–10266, VMAF 73.87),
   best qmax 46 = 7202 (TUNING.md 7203, VMAF 63.11).
-- So the qmax-46 CBR operating point in TUNING.md is the low-quality end of the curve, as an independent
-  review suspected. qmax 40 is the better choice for this content.
+- So the qmax-46 CBR operating point in TUNING.md is the low-quality end of the curve. qmax 40 is the better choice for this content.
 - Nothing from §§2–5 moves this table: refmv4 and every ME_SUB value are RD-neutral within ±0.2%, so no full-clip
   confirmation (a script was written but not run) was needed.
 
@@ -303,10 +301,10 @@ T0 = henc's old table, no overrides (the REPORT.md path). Best = HW3 best. 8 run
   minus that mode's cost, floored at 0.
 - **Setup:** `-I 4` (added for these experiments, second set only) gives a frame 4× the budget when it is an IDR. The
   first IDR gets it from a 4×-target `-K` file. Ucode RC on (`SCRATCH_G` 0x8c020004, `SCRATCH_J`
-  0x00060006, every frame), tables QP 38 + (t − 8) from `mkcbr.py`, plus HW3 best. 120 frames.
+  0x00060006, every frame), tables QP 38 + (t − 8) from `mkcbr.py`, plus tuning best. 120 frames.
 - **Check that it ran (CONFIRMED):** the targets used by frame 1 range
   72–3216 (8.8 B/MB) and sum to 37,500 B/frame at 9000 kbit/s. The uniform control has 1176 everywhere.
-- **Comparison:** the fixed-QP curve for the same 120 frames, stock blob plus HW3 best, is the mean of the
+- **Comparison:** the fixed-QP curve for the same 120 frames, stock blob plus tuning best, is the mean of the
   paired stock runs: q38 7646/74.49, q39 7268/72.72, q40 6806/69.79, q41 6535/67.31.
 
 | run | target | kbit/s | VMAF (min) | PSNR | fixed-QP rate at that VMAF | vs fixed QP |
@@ -349,7 +347,7 @@ Repeat of the heartbeat timeout, with the same dead-man:
 - `SCRATCH_N − debug` equals the stall row each time, which fits "ME has finished every row above the
   stall".
 - Inferred from three matches: `VLC_MB_INFO[23:16]` is the MB row, and `[15:4]` is the column of the last
-  MB VLC finished. With that reading, the stock runs stalled at (93, 15) here and (95, 59) in HW3.
+  MB VLC finished. With that reading, the stock runs stalled at (93, 15) here and (95, 59) in the host-side tuning.
 
 ## Commands
 
@@ -365,7 +363,7 @@ expected firmware name, QP, register overrides and frame count. `vmaf_mac.sh` re
 
 ## Not done / limits
 
-- `gxl-nop-sadctl0-w2482` was not run, as an independent review recommended.
+- `gxl-nop-sadctl0-w2482` was not run (deliberately skipped).
 - No VB-full forced timeout. The heartbeat was tested on the `ME_SKIP_LINE = 0` stall only.
 - ME_SUB: one field at a time, one QP (40), 120 frames, two values per field at most. Combinations, other
   QPs and other content were not tried. The field meanings are unknown.

@@ -11,13 +11,13 @@
 
 #include "vdec_helpers.h"
 
-/* HW21b: A/B switch and trace for the source-change resume race (HW20 #19) */
-bool hw21_src_fix = true;
-module_param_named(src_fix, hw21_src_fix, bool, 0644);
-MODULE_PARM_DESC(src_fix, "HW21b: resume after a source change that lands between REQBUFS and STREAMON(CAPTURE)");
-bool hw21_trace_src;
-module_param_named(trace_src, hw21_trace_src, bool, 0644);
-MODULE_PARM_DESC(trace_src, "HW21b: log each source change with the capture-queue state");
+/* A/B switch and trace for the source-change resume race (soak #19) */
+bool amvdec_src_fix = true;
+module_param_named(src_fix, amvdec_src_fix, bool, 0644);
+MODULE_PARM_DESC(src_fix, "resume after a source change that lands between REQBUFS and STREAMON(CAPTURE)");
+bool amvdec_trace_src;
+module_param_named(trace_src, amvdec_trace_src, bool, 0644);
+MODULE_PARM_DESC(trace_src, "log each source change with the capture-queue state");
 
 #define NUM_CANVAS_NV12 2
 #define NUM_CANVAS_YUV420 3
@@ -47,7 +47,7 @@ void amvdec_clear_dos_bits(struct amvdec_core *core, u32 reg, u32 val)
 EXPORT_SYMBOL_GPL(amvdec_clear_dos_bits);
 
 /*
- * HW21b: DOS_GCLK_EN0 and DOS_GEN_CTRL0 hold fields of
+ * DOS_GCLK_EN0 and DOS_GEN_CTRL0 hold fields of
  * both VDEC (this driver) and HCODEC (the out-of-tree amvenc encoder). Disjoint
  * masks do not make two read-modify-write pairs atomic, so both drivers do
  * their RMW of these two registers under this one spinlock. It guards nothing
@@ -355,7 +355,7 @@ static void dst_buf_done(struct amvdec_session *sess,
 	v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
 
 	/* Buffer done probably means the vififo got freed */
-	if (!READ_ONCE(sess->stopping))	/* HW21b: no new work during teardown */
+	if (!READ_ONCE(sess->stopping))	/* no new work during teardown */
 		schedule_work(&sess->esparser_queue_work);
 }
 
@@ -390,7 +390,7 @@ void amvdec_dst_buf_done(struct amvdec_session *sess,
 
 	dst_buf_done(sess, vbuf, field, timestamp, timecode, vbuf_flags);
 	atomic_dec(&sess->esparser_queued_bufs);
-	amvdec_watchdog_touch(sess);	/* HW21: a frame = progress */
+	amvdec_watchdog_touch(sess);	/* a frame = progress */
 }
 EXPORT_SYMBOL_GPL(amvdec_dst_buf_done);
 
@@ -446,7 +446,7 @@ void amvdec_dst_buf_done_offset(struct amvdec_session *sess,
 	dst_buf_done(sess, vbuf, field, timestamp, timecode, vbuf_flags);
 	if (match)
 		atomic_dec(&sess->esparser_queued_bufs);
-	amvdec_watchdog_touch(sess);	/* HW21: a frame = progress */
+	amvdec_watchdog_touch(sess);	/* a frame = progress */
 }
 EXPORT_SYMBOL_GPL(amvdec_dst_buf_done_offset);
 
@@ -493,10 +493,10 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
 		.type = V4L2_EVENT_SOURCE_CHANGE,
 		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION };
 
-	bool fix = READ_ONCE(hw21_src_fix);
+	bool fix = READ_ONCE(amvdec_src_fix);
 	bool fits;
 
-	/* HW21b: decide under src_lock (see struct amvdec_session::src_lock) */
+	/* decide under src_lock (see struct amvdec_session::src_lock) */
 	if (fix)
 		mutex_lock(&sess->src_lock);
 	fits = sess->width == width && sess->height == height &&
@@ -506,9 +506,9 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
 
 	sess->bitdepth = bitdepth;
 
-	if (hw21_trace_src)
+	if (amvdec_trace_src)
 		dev_info(sess->core->dev,
-			 "HW21 src_change %ux%u dpb %u: cap %ux%u bufs %u streamon_cap %u changed_format %u\n",
+			 "trace_src: src_change %ux%u dpb %u: cap %ux%u bufs %u streamon_cap %u changed_format %u\n",
 			 width, height, dpb_size, sess->width, sess->height,
 			 sess->num_dst_bufs, sess->streamon_cap,
 			 sess->changed_format);
@@ -522,7 +522,7 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
 	} else if (fix && !sess->streamon_cap && fits &&
 		   sess->changed_format) {
 		/*
-		 * HW21b (HW20 #19): the capture queue was already set up
+		 * Soak #19: the capture queue was already set up
 		 * (REQBUFS ran, changed_format = 1) at exactly this geometry with
 		 * enough buffers, but STREAMON(CAPTURE) has not run yet. Upstream
 		 * clears changed_format here, so the coming STREAMON(CAPTURE) does
@@ -545,7 +545,7 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
 	dev_dbg(sess->core->dev, "Res. changed (%ux%u), DPB %u, bitdepth %u\n",
 		width, height, dpb_size, bitdepth);
 	v4l2_event_queue_fh(&sess->fh, &ev);
-	amvdec_watchdog_touch(sess);	/* HW21: source change = progress */
+	amvdec_watchdog_touch(sess);	/* source change = progress */
 }
 EXPORT_SYMBOL_GPL(amvdec_src_change);
 

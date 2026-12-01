@@ -30,7 +30,7 @@ made on the S905L board, and VMAF v0.6.1 was computed against the decoded source
 - `kbit_s` is the actual video bitrate, and `vmaf` is the mean VMAF over the clip.
 
 `stream60.csv`:
-- `bitrate_1s_kbps`: the range (`min`, `max`) of the 1-second bitrate windows at the receiving side in each
+- `bitrate_1s_kbps`: the range (`min`, `max`) of the 1-second bitrate windows at the RTMP reader in each
   10-second bucket. `t_s` is the bucket's middle, in seconds of video.
 - `bitrate_10s_kbps`: the 10-second windows.
 - `lag_max_ms`: the encoder's largest lag behind the wall clock in each 10 seconds.

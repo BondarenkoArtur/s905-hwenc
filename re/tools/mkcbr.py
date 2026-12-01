@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
 # Build a GXL ucode CBR buffer (0xa00 bytes) that turns ON the ucode's MB-level rate control.
-# Layout and semantics from HW5 static RE (RE2-REPORT.md section 3) and Amlogic libvpcodec
+# Layout and semantics from the static RE in RE2-REPORT.md section 3 and Amlogic libvpcodec
 # Fill_CBR_Table / Prepare_CBR_BitsTable. Output is in host byte order AFTER the
 # ConvertTable2Risc u16x4 reversal, i.e. ready to memcpy into the cbr_info buffer.
 #

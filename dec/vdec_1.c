@@ -20,7 +20,7 @@
 	#define GEN_PWR_VDEC_1 (BIT(3) | BIT(2))
 	#define GEN_PWR_VDEC_1_SM1 (BIT(1))
 	/*
-	 * HW21: VDEC_1's isolation bits in AO_RTI_GEN_PWR_ISO0 are [7:6]; the
+	 * VDEC_1's isolation bits in AO_RTI_GEN_PWR_ISO0 are [7:6]; the
 	 * HCODEC encoder owns [5:4] (0x30) in the same word. Upstream writes
 	 * the whole word (0 on start, 0xc0 on stop), which clobbers the
 	 * encoder's isolation bits during concurrent HW decode -> HW encode.
@@ -28,7 +28,7 @@
 	 */
 	#define GEN_PWR_VDEC_1_ISO 0xc0
 
-/* HW21: DOS_GCLK_EN0 clock-gate bits owned by VDEC_1 ([9:0]); the HCODEC
+/* DOS_GCLK_EN0 clock-gate bits owned by VDEC_1 ([9:0]); the HCODEC
  * encoder owns [26:12]. Upstream writes the whole word 0x3ff and clears the
  * encoder's gates. Set only VDEC's bits.
  */
@@ -36,7 +36,7 @@
 
 #define MC_SIZE			(4096 * 4)
 
-/* HW21b: teardown DMA-idle waits that timed out (see __vdec_1_stop) */
+/* teardown DMA-idle waits that timed out (see __vdec_1_stop) */
 static unsigned int dma_idle_timeouts;
 module_param(dma_idle_timeouts, uint, 0444);
 
@@ -136,7 +136,7 @@ static void vdec_1_conf_esparser(struct amvdec_session *sess)
 
 	/* VDEC_1 specific ESPARSER stuff */
 	/*
-	 * HW21b: DOS_GEN_CTRL0[2:1] is vififo_vbuf_rp_sel (0 = VDEC, 3 = HEVC
+	 * DOS_GEN_CTRL0[2:1] is vififo_vbuf_rp_sel (0 = VDEC, 3 = HEVC
 	 * reads the VIFIFO; vendor 3.14 amports esparser.c), bit 0 is pulsed by
 	 * the HCODEC encoder at power-up. Upstream wrote the whole word 0;
 	 * select VDEC by clearing only [2:1], under the shared DOS lock.
@@ -163,11 +163,11 @@ static void __vdec_1_stop(struct amvdec_session *sess)
 	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 0);
 
 	/*
-	 * HW21: wait, bounded (~10 ms each), for the microcode/local-memory DMA
+	 * wait, bounded (~10 ms each), for the microcode/local-memory DMA
 	 * engines to go idle before resetting. Upstream resets immediately; the
 	 * vendor amvdec_stop() waited up to ~1 s for IMEM_DMA_CTRL[15]. Reset
-	 * hygiene only: HW20 #19 turned out to be the source-change race
-	 * (HW21B.md). HW21b: a wait that times out is counted
+	 * hygiene only: soak #19 turned out to be the source-change race
+	 * (DECODER-RACE-FIX.md). Since that fix a wait that times out is counted
 	 * (dma_idle_timeouts) and logged instead of passing silently.
 	 */
 	{
@@ -177,14 +177,14 @@ static void __vdec_1_stop(struct amvdec_session *sess)
 			udelay(10);
 		if (!i) {
 			dma_idle_timeouts++;
-			dev_warn(core->dev, "HW21 IMEM DMA not idle before reset\n");
+			dev_warn(core->dev, "IMEM DMA not idle before reset\n");
 		}
 		i = 1000;
 		while (--i && (amvdec_read_dos(core, LMEM_DMA_CTRL) & 0x8000))
 			udelay(10);
 		if (!i) {
 			dma_idle_timeouts++;
-			dev_warn(core->dev, "HW21 LMEM DMA not idle before reset\n");
+			dev_warn(core->dev, "LMEM DMA not idle before reset\n");
 		}
 	}
 
@@ -197,7 +197,7 @@ static void __vdec_1_stop(struct amvdec_session *sess)
 		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_ISO0,
 				   GEN_PWR_VDEC_1_SM1, GEN_PWR_VDEC_1_SM1);
 	else
-		/* HW21: was regmap_write(..., 0xc0) */
+		/* was regmap_write(..., 0xc0) */
 		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_ISO0,
 				   GEN_PWR_VDEC_1_ISO, GEN_PWR_VDEC_1_ISO);
 	/* power off vdec1 memories */
@@ -250,11 +250,11 @@ static int vdec_1_start(struct amvdec_session *sess)
 	amvdec_write_dos(core, DOS_SW_RESET0, 0xfffffffc);
 	amvdec_write_dos(core, DOS_SW_RESET0, 0x00000000);
 
-	/* HW21: set only VDEC's gate bits, preserve the encoder's [26:12].
+	/* set only VDEC's gate bits, preserve the encoder's [26:12].
 	 * Was amvdec_write_dos(core, DOS_GCLK_EN0, 0x3ff).
 	 */
 	amvdec_shared_dos_rmw(core, DOS_GCLK_EN0, DOS_GCLK_EN0_VDEC_1,
-			      DOS_GCLK_EN0_VDEC_1);	/* HW21b: shared lock */
+			      DOS_GCLK_EN0_VDEC_1);	/* shared lock */
 
 	/* enable VDEC Memories */
 	amvdec_write_dos(core, DOS_MEM_PD_VDEC, 0);
@@ -263,7 +263,7 @@ static int vdec_1_start(struct amvdec_session *sess)
 		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_ISO0,
 				   GEN_PWR_VDEC_1_SM1, 0);
 	else
-		/* HW21: was regmap_write(..., 0) */
+		/* was regmap_write(..., 0) */
 		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_ISO0,
 				   GEN_PWR_VDEC_1_ISO, 0);
 	/* Reset DOS top registers */

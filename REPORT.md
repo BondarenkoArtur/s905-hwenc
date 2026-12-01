@@ -432,7 +432,7 @@ Nothing in `/boot`, the dtb, `/usr/src` or the u-boot env was touched. The test 
 
 Things not checked in this phase:
 - camera footage (only recorded game footage and synthetic clips);
-- concurrent HW decode + HW encode. Later checked, see `HW20.md`, `DECODER.md`, `HW21B.md` and `HW21C.md`;
+- concurrent HW decode + HW encode. Later checked, see `DECODE-ENCODE-SOAK.md`, `DECODER.md`, `DECODER-RACE-FIX.md` and `DECODER-STREAMOFF-FIX.md`;
 - a real RTMP server: the output was muxed to FLV locally, and nothing was streamed. Later checked: a 60-minute
   stream to an RTMP server, see `STREAM.md`;
 - reboot persistence (nothing autoloads);

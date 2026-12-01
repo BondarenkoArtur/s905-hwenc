@@ -194,12 +194,12 @@ static void *reader(void *p)
 }
 
 /*
- * HW7 -D PFX: with the fd still open (encoder powered, ucode idle between
+ * -D PFX: with the fd still open (encoder powered, ucode idle between
  * commands) dump the per-MB info area (vendor buffspec 0x1300000, 0xa0000 B)
  * and the CBR area (info[9], 0x2000 B: tables 0x000-0x7ff, region targets
  * from 0x800), and sample the module's live diag param 4x into PFX.diag.
  */
-static void hw7_dump(const char *pfx, const char *tag, const uint8_t *buf, const uint8_t *cbr)
+static void diag_dump(const char *pfx, const char *tag, const uint8_t *buf, const uint8_t *cbr)
 {
 	char pn[512], line[256];
 	FILE *f, *d;
@@ -229,7 +229,7 @@ static void hw7_dump(const char *pfx, const char *tag, const uint8_t *buf, const
 }
 
 /*
- * HW7 -A: region targets for the next frame from this frame's per-MB dump,
+ * -A: region targets for the next frame from this frame's per-MB dump,
  * as the vendor's Prepare_CBR_BitsTable does: each region gets the frame
  * budget in proportion to its summed final_sad (chosen mode's SAD minus that
  * mode's cost, >= 0). Dump records (RE2 3.4): 24 B, 80 B for P8x8 (type 8);
@@ -316,7 +316,7 @@ int main(int argc, char **argv)
 	double sadw_kbps = 0;	/* -A: SAD-weighted region targets (needs -K), kbit/s */
 	int sadw_reg = 6;	/* -R: square region size in MBs (must match SCRATCH_J) */
 	double sadw_idr = 1;	/* -I: budget multiplier for the next frame when it is an IDR */
-	const char *dump_pfx = NULL;	/* -D: HW7 R4/R5, dump CBR and per-MB info buffers after frames 0 and 1 */
+	const char *dump_pfx = NULL;	/* -D: STICK-REPORT.md R4/R5, dump CBR and per-MB info buffers after frames 0 and 1 */
 	uint16_t cost[6] = { 0x655, 0x560, 0x520, 0x675, 0x570, 0x530 };
 	/*
 	 * qmin 18: real 1080p content peaked at 655 KB per frame there (REPORT.md);
@@ -392,7 +392,7 @@ usage:
 	 * than the bitstream buffer, so refuse a QP below the floor for this
 	 * size before the encoder is opened. The module re-checks every frame.
 	 */
-	unsigned long long bs = 1024 * 1024;	/* modules before hw13: 1 MiB */
+	unsigned long long bs = 1024 * 1024;	/* modules before the hardening build: 1 MiB */
 	FILE *fb = fopen("/sys/module/amvenc/parameters/bs_kib", "r");
 	if (fb) {
 		unsigned int k;
@@ -649,7 +649,7 @@ usage:
 			char tag[8];
 
 			snprintf(tag, sizeof(tag), "f%ld", n);
-			hw7_dump(dump_pfx, tag, buf, e.cbr);
+			diag_dump(dump_pfx, tag, buf, e.cbr);
 		}
 		if (fl)
 			fprintf(fl, "%ld,%c,%d,%ld,%.2f,%.0f,%d,%.3f\n", n, idr ? 'I' : 'P', fq,
@@ -670,7 +670,7 @@ usage:
 	if (fl)
 		fclose(fl);
 	if (dump_pfx)
-		hw7_dump(dump_pfx, "end", buf, e.cbr);
+		diag_dump(dump_pfx, "end", buf, e.cbr);
 	munmap(buf, bufsize);
 	close(fd);
 	return 0;

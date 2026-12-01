@@ -3,7 +3,7 @@
  * kcheck: stick test of amvenc.ko's per-frame envelope checks (HARDEN.md).
  * Bypasses henc's own checks and sends bad requests straight to the module;
  * each must be refused before the hardware starts, and a good frame must
- * still encode afterwards. Needs amvenc.ko loaded (hw13 or later).
+ * still encode afterwards. Needs amvenc.ko loaded (the hardening build or later).
  *   gcc -O2 -Wall -o kcheck kcheck.c && sudo ./kcheck
  */
 #include <errno.h>

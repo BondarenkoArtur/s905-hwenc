@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-# AMRISC (Amlogic HCODEC MCPU) disassembler, second pass (HW5).
+# AMRISC (Amlogic HCODEC MCPU) disassembler, second pass (RE2-REPORT.md).
 # Builds on cyrozap/amlogic-video-codec-re (0BSD) and re/tools/dis0.py.
 #
 # Encoding (28-bit words, LE):  op = [27:22]
@@ -11,7 +11,7 @@
 #                         bit21=0: rD ? rB,        off=sx8[19:12]
 #   jmp/call (48/49): off=sx13[18:6]      (1 delay slot, always executed)
 #   cond branch delay slot: the next word always executes, except that a
-#   jump/call/ret in it is cancelled when the branch is taken (HW5 inference).
+#   jump/call/ret in it is cancelled when the branch is taken (RE2-REPORT.md inference).
 # Confidence of each mnemonic is in MNEM_CONF; see RE2-REPORT.md section 1.
 import struct, sys, os, collections, hashlib
 
@@ -21,7 +21,7 @@ for l in open(os.path.join(HERE, '..', 'hcodec_regmap.txt')):
     a, n = l.split()
     SPR[int(a, 16)] = n[7:] if n.startswith('HCODEC_') else n
 
-# LMEM word map (16-bit words) built in HW5 from ucode dataflow; see report section 4.
+# LMEM word map (16-bit words) built in RE2-REPORT.md from ucode dataflow; see report section 4.
 LMEM = {
     0x000: 'intr_msk_save', 0x001: 'qp_picture', 0x004: 'log2_max_poc_lsb', 0x005: 'log2_max_frame_num',
     0x006: 'frame_num', 0x007: 'idr_pic_id', 0x008: 'poc_lsb', 0x00a: 'top_dma_begin', 0x00b: 'top_dma_end',
@@ -45,7 +45,7 @@ LMEM[0x026] = 'cbr_mb_bytes_delta'; LMEM[0x027] = 'cbr_dev_s16'; LMEM[0x028] = '
 LMEM[0x034] = 'cbr_region_target'
 for k in range(0x100, 0x200): LMEM.setdefault(k, 'cbr_region_tgt[%d]' % (k - 0x100))
 
-# Function / entry names (HW5). Value: short description printed as a banner.
+# Function / entry names (RE2-REPORT.md). Value: short description printed as a banner.
 FUNCS = {
     0: 'reset: r1=0x400 rpt clear LMEM?, then boot calls 42/1936/83, mask=0xfff1, ei, jmp main_loop',
     32: 'vector bit0 VB_FULL -> isr_vb_full', 34: 'vector bit1 VLC MB done -> isr_mb_done (delay: r8=VLC_INT_CONTROL)',

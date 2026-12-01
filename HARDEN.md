@@ -1,4 +1,4 @@
-# HW13: encoder driver hardening and RGB input (2026-11-27)
+# Encoder driver hardening and RGB input (2026-11-27)
 
 **Stick-proven code: the hardening build** (`kmod/amvenc.ko` sha256 `4226b0a2…`, `tool/henc` `bb698a5c…`,
 built on the stick). Later changes touch only docs and test scripts.
@@ -22,7 +22,7 @@ Every claim is marked **CONFIRMED** (measured on the stick or tested on the Mac)
   whose QP is below the floor for its size and buffer, before the hardware starts. With the default buffer, every
   QP 0-51 is allowed up to 1920x1088. CONFIRMED (measurement and refusal tests); the bound for content worse than
   noise is INFERRED.
-- **Defaults are byte-identical to main.** Every case has byte-identical main/hw13 pairs: one-frame runs
+- **Defaults are byte-identical to main.** Every case has byte-identical main/hardened pairs: one-frame runs
   match in all 18 tries, and all six full-clip cases have at least one identical pair. CONFIRMED.
 - **RGB input works.** `henc -f rgb24` and `-f rgba` feed packed RGB (memory order R,G,B; the 4th byte of RGBA is
   ignored) through MFDIN. The hardware converts with **BT.601, limited range**. CONFIRMED.
@@ -121,12 +121,12 @@ build `e4b40bbe…` of an earlier revision.
   builds to `5f8a2c93…`, the same as the integration build (integration log, not published).
 
 **Byte identity**:
-- Main = `main/kmod/amvenc.ko` `25388d5a…` + `main/tool/henc` `5f8a2c93…`, built from main before these changes. hw13 = `4226b0a2…`
+- Main = `main/kmod/amvenc.ko` `25388d5a…` + `main/tool/henc` `5f8a2c93…`, built from main before these changes. Hardened = `4226b0a2…`
   + `bb698a5c…`. The two were run alternately, each with its module freshly loaded with defaults.
 - Inputs are the HEADERS.md testsrc2 clips, with the same hashes as in the integration check: `in720` `8e821744…` and
   `in1080` `f04aaf80…`.
 
-| case (henc args) | main runs → distinct streams | hw13 runs → distinct | identical main/hw13 pairs |
+| case (henc args) | main runs → distinct streams | hardened runs → distinct | identical main/hardened pairs |
 |---|---|---|---|
 | 720p `-q 28 -g 60 -n 1` | 3 → 1 `1179efc7` | 3 → 1 `1179efc7` | all (= integration check) |
 | 1080p `-q 28 -g 30 -n 1` | 3 → 1 `d56651bb` | 3 → 1 `d56651bb` | all (= integration check) |
@@ -252,7 +252,7 @@ wait loop` for PCs 51 and 2324.
 - B at 1080p has 30 frames, not 120. henc's `-L` rewinding exists only in two-slot mode (pre-existing), so the
   single-slot run stopped at the end of the file. The table therefore compares per-frame figures.
 
-## Claims from an independent review, checked
+## Claims checked
 
 | claim | verdict |
 |---|---|
@@ -277,7 +277,7 @@ from it. The device is `0660 root`. Now refused (kcheck). CONFIRMED.
   untested labels.
 - The quiesce never had to wait (0 µs each time). Whether it prevents the reboots devkeviny reports is untested.
 - The other `r2y_mode` values; NV21/I420/YUV444, which are now refused; RGB with `-b`; RGB with multi-slice; long
-  soaks of any new path. The hw11 soak covers only the default NV12 path's predecessor.
+  soaks of any new path. The THROTTLE.md soak covers only the default NV12 path's predecessor.
 - henc `-L` with single-slot input (pre-existing limit, not changed).
 - sps.c still writes BT.709 under `-X` for RGB input (see above).
 - Nothing about ucode A / `fw_iface=1`: the PC map says so when the loaded ucode's crc32 is not `b43413d4`.

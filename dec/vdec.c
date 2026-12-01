@@ -6,7 +6,7 @@
 
 #include <linux/of.h>
 #include <linux/clk.h>
-#include <linux/clk-provider.h>	/* HW21b: __clk_is_enabled */
+#include <linux/clk-provider.h>	/* __clk_is_enabled */
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -26,21 +26,21 @@
 #include "vdec_helpers.h"
 #include "dos_regs.h"
 
-/* HW21: no-progress watchdog timeout (ms). 0 disables it (for A/B testing the
- * HW20 #19 stall). A healthy decode produces its first frame within tens of ms.
+/* No-progress watchdog timeout (ms). 0 disables it (for A/B testing the
+ * soak #19 stall). A healthy decode produces its first frame within tens of ms.
  */
 static unsigned int watchdog_ms = 3000;
 module_param(watchdog_ms, uint, 0644);
-MODULE_PARM_DESC(watchdog_ms, "HW21 no-progress watchdog timeout in ms (0=off)");
+MODULE_PARM_DESC(watchdog_ms, "no-progress watchdog timeout in ms (0=off)");
 
-/* HW21: count of VDEC IRQs that arrived with no active session (spurious,
+/* count of VDEC IRQs that arrived with no active session (spurious,
  * raised by the HCODEC encoder poking shared DOS registers). Read at
  * /sys/module/meson_vdec/parameters/spurious_irqs.
  */
 static unsigned int spurious_irqs;
 module_param(spurious_irqs, uint, 0444);
-MODULE_PARM_DESC(spurious_irqs, "HW21 count of VDEC IRQs seen with no session");
-/* HW21b: watchdog expiries that fired (aborted) vs found the session idle */
+MODULE_PARM_DESC(spurious_irqs, "count of VDEC IRQs seen with no session");
+/* watchdog expiries that fired (aborted) vs found the session idle */
 static unsigned int watchdog_fires;
 module_param(watchdog_fires, uint, 0444);
 static unsigned int watchdog_idle;
@@ -48,11 +48,11 @@ module_param(watchdog_idle, uint, 0444);
 
 static unsigned int spurious_acked;
 module_param(spurious_acked, uint, 0444);
-MODULE_PARM_DESC(spurious_acked, "HW21b no-session IRQs whose VDEC_1 mailbox was cleared");
+MODULE_PARM_DESC(spurious_acked, "no-session IRQs whose VDEC_1 mailbox was cleared");
 
-/* HW21b: for the no-session IRQ path (same values as vdec_1.c) */
-#define HW21_AO_RTI_GEN_PWR_SLEEP0	0xe8
-#define HW21_GEN_PWR_VDEC_1		(BIT(3) | BIT(2))
+/* for the no-session IRQ path (same values as vdec_1.c) */
+#define ISR_AO_RTI_GEN_PWR_SLEEP0	0xe8
+#define ISR_GEN_PWR_VDEC_1		(BIT(3) | BIT(2))
 
 struct dummy_buf {
 	struct vb2_v4l2_buffer vb;
@@ -74,13 +74,13 @@ u32 amvdec_get_output_size(struct amvdec_session *sess)
 EXPORT_SYMBOL_GPL(amvdec_get_output_size);
 
 /*
- * HW21 no-progress watchdog. Armed when streaming starts; amvdec_src_change()
+ * No-progress watchdog. Armed when streaming starts; amvdec_src_change()
  * and amvdec_dst_buf_done*() push it forward. If the firmware/parser wedges
- * (HW20 #19: a decode session following an abnormally torn-down one never
+ * (soak #19: a decode session following an abnormally torn-down one never
  * delivers a frame and ffmpeg polls forever), it fires, dumps state and errors
  * the queues so userspace gets EIO instead of hanging.
- * HW21c scope: it detects stalls with substantial outstanding input (an
- * OUTPUT buffer waiting, or more than 1 MiB in the VIFIFO) and a CAPTURE
+ * Scope (since the STREAMOFF deadlock fix): it detects stalls with
+ * substantial outstanding input (an OUTPUT buffer waiting, or more than 1 MiB in the VIFIFO) and a CAPTURE
  * buffer guaranteed free. By design it misses a stall with no OUTPUT buffer
  * queued and at most 1 MiB in the VIFIFO (a short or low-bitrate stream), and
  * one while a consumer holds every free CAPTURE buffer: those look the same as
@@ -100,7 +100,7 @@ static void vdec_watchdog_work(struct work_struct *work)
 		return;
 
 	/*
-	 * HW21b: fire only when the session should be
+	 * fire only when the session should be
 	 * making progress: both queues streaming, input outstanding (handed to
 	 * the parser and not yet decoded, or waiting in the OUTPUT queue), at
 	 * least one CAPTURE buffer available to decode into, and no drain
@@ -153,7 +153,7 @@ static void vdec_watchdog_work(struct work_struct *work)
 
 	watchdog_fires++;
 	dev_err(core->dev,
-		"HW21 watchdog: no progress for %u ms; status %d seq o/c %u/%u queued %d src_ready %d dst_ready %d dpb %d vififo %u streamon o/c %u/%u %ux%u\n",
+		"meson-vdec watchdog: no progress for %u ms; status %d seq o/c %u/%u queued %d src_ready %d dst_ready %d dpb %d vififo %u streamon o/c %u/%u %ux%u\n",
 		sess->watchdog_ms, sess->status, sess->sequence_out,
 		sess->sequence_cap, queued, src_ready, dst_ready, dpb, level,
 		sess->streamon_out, sess->streamon_cap, sess->width,
@@ -258,7 +258,7 @@ static void vdec_poweroff(struct amvdec_session *sess)
 		codec_ops->drain(sess);
 
 	/*
-	 * HW21b: quiesce before anything is stopped or freed. The caller has
+	 * quiesce before anything is stopped or freed. The caller has
 	 * already set sess->stopping, so no new parser work is queued from
 	 * buf_queue, device_run or frame completion. disable_irq() masks the
 	 * VDEC line and waits for a running hard or threaded handler to
@@ -266,11 +266,12 @@ static void vdec_poweroff(struct amvdec_session *sess)
 	 * this session. The IRQ stays disabled until the caller has freed the
 	 * session state and cleared core->cur_sess.
 	 *
-	 * HW21c: the caller holds sess->lock (see vdec_stop_streaming()), and
+	 * the caller holds sess->lock (see vdec_stop_streaming()), and
 	 * the parser worker does all its session work under sess->lock, so it
-	 * cannot be inside that work now. Waiting for it here (the HW21b
-	 * cancel_work_sync) deadlocked: a worker past its unlocked stopping
-	 * check sleeps on sess->lock, which this thread holds. So only drop a
+	 * cannot be inside that work now. Waiting for it here (the
+	 * cancel_work_sync of the source-change race fix) deadlocked: a
+	 * worker past its unlocked stopping check sleeps on sess->lock, which
+	 * this thread holds. So only drop a
 	 * pending instance; one already running re-checks stopping once it gets
 	 * sess->lock and returns. vdec_close() waits for it after it has
 	 * released sess->lock, before the session is freed. The watchdog takes
@@ -280,7 +281,7 @@ static void vdec_poweroff(struct amvdec_session *sess)
 	cancel_work(&sess->esparser_queue_work);
 	cancel_delayed_work_sync(&sess->watchdog_work);
 
-	/* HW21: stop the parser (fetch/DMA/IRQ) before VDEC is reset and
+	/* stop the parser (fetch/DMA/IRQ) before VDEC is reset and
 	 * powered off, so the next session does not inherit a wedged parser.
 	 */
 	esparser_stop(sess->core);
@@ -309,7 +310,7 @@ static void vdec_m2m_device_run(void *priv)
 {
 	struct amvdec_session *sess = priv;
 
-	if (READ_ONCE(sess->stopping))	/* HW21 */
+	if (READ_ONCE(sess->stopping))
 		return;
 
 	schedule_work(&sess->esparser_queue_work);
@@ -422,22 +423,22 @@ static int __vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
 	}
 
 	sess->changed_format = 1;
-	if (hw21_trace_src)
-		dev_info(sess->core->dev, "HW21 queue_setup %s bufs %u status %d\n",
+	if (amvdec_trace_src)
+		dev_info(sess->core->dev, "trace_src: queue_setup %s bufs %u status %d\n",
 			 V4L2_TYPE_IS_OUTPUT(q->type) ? "out" : "cap",
 			 sess->num_dst_bufs, sess->status);
 	return 0;
 }
 
-/* HW21b: num_dst_bufs, changed_format and min_buf_capture are read and
- * written under src_lock, against amvdec_src_change() (HW20 #19).
+/* num_dst_bufs, changed_format and min_buf_capture are read and
+ * written under src_lock, against amvdec_src_change() (soak #19).
  */
 static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
 			    unsigned int *num_planes, unsigned int sizes[],
 			    struct device *alloc_devs[])
 {
 	struct amvdec_session *sess = vb2_get_drv_priv(q);
-	bool fix = READ_ONCE(hw21_src_fix);
+	bool fix = READ_ONCE(amvdec_src_fix);
 	int ret;
 
 	if (fix)
@@ -456,7 +457,7 @@ static void vdec_vb2_buf_queue(struct vb2_buffer *vb)
 
 	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
 
-	if (!sess->streamon_out || READ_ONCE(sess->stopping))	/* HW21: no new work while tearing down */
+	if (!sess->streamon_out || READ_ONCE(sess->stopping))	/* no new work while tearing down */
 		return;
 
 	if (sess->streamon_cap &&
@@ -484,19 +485,19 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
 		sess->streamon_out = 1;
 	} else {
 		/*
-		 * HW21b (HW20 #19): set streamon_cap and take the resume
+		 * Soak #19: set streamon_cap and take the resume
 		 * decision atomically with respect to amvdec_src_change():
 		 * either the source change already ran (NEEDS_RESUME, resumed
 		 * here) or it runs after this and sees streamon_cap = 1 and
 		 * resumes itself.
 		 */
-		bool fix = READ_ONCE(hw21_src_fix);
+		bool fix = READ_ONCE(amvdec_src_fix);
 
 		if (fix)
 			mutex_lock(&sess->src_lock);
 		sess->streamon_cap = 1;
-		if (hw21_trace_src)
-			dev_info(core->dev, "HW21 start_streaming cap status %d changed_format %u bufs %u\n",
+		if (amvdec_trace_src)
+			dev_info(core->dev, "trace_src: start_streaming cap status %d changed_format %u bufs %u\n",
 				 sess->status, sess->changed_format, sess->num_dst_bufs);
 		if (sess->streamon_out && sess->status == STATUS_NEEDS_RESUME &&
 		    sess->changed_format) {
@@ -510,8 +511,8 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
 			mutex_unlock(&sess->src_lock);
 	}
 
-	if (hw21_trace_src && q->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
-		dev_info(core->dev, "HW21 start_streaming out status %d changed_format %u bufs %u\n",
+	if (amvdec_trace_src && q->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
+		dev_info(core->dev, "trace_src: start_streaming out status %d changed_format %u bufs %u\n",
 			 sess->status, sess->changed_format, sess->num_dst_bufs);
 
 	if (!sess->streamon_out)
@@ -542,10 +543,10 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
 	v4l2_ctrl_s_ctrl(sess->ctrl_min_buf_capture, 1);
 	sess->sequence_cap = 0;
 	sess->sequence_out = 0;
-	WRITE_ONCE(sess->stopping, 0);	/* HW21 */
+	WRITE_ONCE(sess->stopping, 0);
 
 	/*
-	 * HW21b: vdec_ops->start() unmasks the mailbox and starts the
+	 * vdec_ops->start() unmasks the mailbox and starts the
 	 * firmware. Keep the VDEC IRQ disabled until the session is fully
 	 * set up and published in core->cur_sess, so a startup IRQ is not
 	 * dropped by vdec_isr's no-session path; an edge raised meanwhile is
@@ -566,7 +567,7 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
 	WRITE_ONCE(core->cur_sess, sess);
 	enable_irq(core->irq);
 	schedule_work(&sess->esparser_queue_work);
-	amvdec_watchdog_touch(sess);	/* HW21: arm no-progress watchdog */
+	amvdec_watchdog_touch(sess);	/* arm no-progress watchdog */
 	return 0;
 
 vififo_free:
@@ -624,7 +625,7 @@ static void vdec_stop_streaming(struct vb2_queue *q)
 	struct vb2_v4l2_buffer *buf;
 
 	/*
-	 * HW21b teardown order:
+	 * Teardown order:
 	 *  1. stopping = 1: buf_queue, device_run, frame completion and the
 	 *     watchdog stop queuing parser work / re-arming.
 	 *  2. vdec_poweroff(): drain, then disable_irq() (mask + wait for any
@@ -634,7 +635,8 @@ static void vdec_stop_streaming(struct vb2_queue *q)
 	 *  4. clear core->cur_sess, then enable_irq(): a VDEC edge latched
 	 *     while disabled is replayed into vdec_isr's no-session path.
 	 *
-	 * Locking (HW21c; the HW21b analysis here was wrong): both vb2 queues'
+	 * Locking (corrected by the STREAMOFF deadlock fix; the source-change race
+	 * fix analysed it wrongly here): both vb2 queues'
 	 * ->lock is sess->lock. v4l2_m2m_ctx_init() copies it into
 	 * m2m_ctx->q_lock, and v4l2_ioctl_get_lock() takes q_lock for every
 	 * INFO_FL_QUEUE ioctl, so REQBUFS, QBUF, DQBUF, STREAMON and STREAMOFF
@@ -656,8 +658,8 @@ static void vdec_stop_streaming(struct vb2_queue *q)
 	 * disable_irq() under it cannot deadlock.
 	 */
 	lockdep_assert_held(&sess->lock);
-	if (hw21_trace_src)
-		dev_info(core->dev, "HW21 stop_streaming %s status %d\n",
+	if (amvdec_trace_src)
+		dev_info(core->dev, "trace_src: stop_streaming %s status %d\n",
 			 V4L2_TYPE_IS_OUTPUT(q->type) ? "out" : "cap", sess->status);
 
 	if (sess->status == STATUS_RUNNING ||
@@ -991,8 +993,8 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
 		return 0;
 
 	if (cmd->cmd == V4L2_DEC_CMD_START) {
-		if (hw21_trace_src)
-			dev_info(dev, "HW21 DEC_CMD_START status %d changed_format %u\n",
+		if (amvdec_trace_src)
+			dev_info(dev, "trace_src: DEC_CMD_START status %d changed_format %u\n",
 				 sess->status, sess->changed_format);
 		v4l2_m2m_clear_state(sess->m2m_ctx);
 		sess->should_stop = 0;
@@ -1176,12 +1178,12 @@ static int vdec_open(struct file *file)
 	INIT_LIST_HEAD(&sess->timestamps);
 	INIT_LIST_HEAD(&sess->bufs_recycle);
 	INIT_WORK(&sess->esparser_queue_work, esparser_queue_all_src);
-	INIT_DELAYED_WORK(&sess->watchdog_work, vdec_watchdog_work);	/* HW21 */
-	sess->watchdog_ms = watchdog_ms;				/* HW21 */
-	WRITE_ONCE(sess->stopping, 0);					/* HW21 */
+	INIT_DELAYED_WORK(&sess->watchdog_work, vdec_watchdog_work);
+	sess->watchdog_ms = watchdog_ms;
+	WRITE_ONCE(sess->stopping, 0);
 	mutex_init(&sess->lock);
 	mutex_init(&sess->bufs_recycle_lock);
-	mutex_init(&sess->src_lock);	/* HW21b */
+	mutex_init(&sess->src_lock);
 	spin_lock_init(&sess->ts_spinlock);
 
 	v4l2_fh_init(&sess->fh, core->vdev_dec);
@@ -1207,7 +1209,7 @@ static int vdec_close(struct file *file)
 		container_of(file->private_data, struct amvdec_session, fh);
 
 	/*
-	 * HW21b: stop queuing and cancel the parser work and the watchdog
+	 * stop queuing and cancel the parser work and the watchdog
 	 * BEFORE v4l2_m2m_ctx_release() frees the queues and the m2m context
 	 * (upstream never cancels them and then frees sess: the staging
 	 * teardown UAF). If a session is still streaming, ctx_release runs
@@ -1215,8 +1217,8 @@ static int vdec_close(struct file *file)
 	 * synchronize, cancel again) before freeing hardware state. The
 	 * second cancel pair below is a no-op normally and covers work queued
 	 * by a handler that ran before stop_streaming disabled the IRQ.
-	 * HW21c: the cancels run with no lock held (a worker waiting for
-	 * sess->lock can finish), and ctx_release runs under sess->lock like
+	 * Since the STREAMOFF deadlock fix the cancels run with no lock held
+	 * (a worker waiting for sess->lock can finish), and ctx_release runs under sess->lock like
 	 * a STREAMOFF, so stop_streaming always holds it (see
 	 * vdec_stop_streaming() for the lock analysis).
 	 */
@@ -1234,7 +1236,7 @@ static int vdec_close(struct file *file)
 
 	mutex_destroy(&sess->lock);
 	mutex_destroy(&sess->bufs_recycle_lock);
-	mutex_destroy(&sess->src_lock);	/* HW21b */
+	mutex_destroy(&sess->src_lock);
 
 	kfree(sess);
 
@@ -1256,7 +1258,7 @@ static irqreturn_t vdec_isr(int irq, void *data)
 	struct amvdec_session *sess = READ_ONCE(core->cur_sess);
 
 	/*
-	 * HW21: a spurious VDEC mailbox IRQ can fire with no active session.
+	 * a spurious VDEC mailbox IRQ can fire with no active session.
 	 * When meson_vdec is loaded but idle after a decode, the out-of-tree
 	 * HCODEC encoder (amvenc_v4l2) pokes DOS registers shared with the
 	 * VDEC block during its power-up, which raises the VDEC IRQ (GIC SPI
@@ -1271,7 +1273,7 @@ static irqreturn_t vdec_isr(int irq, void *data)
 
 		spurious_irqs++;
 		/*
-		 * HW21b: acknowledge the VDEC_1 mailbox deliberately, but only
+		 * acknowledge the VDEC_1 mailbox deliberately, but only
 		 * when it is safe to touch the block: the DOS clock is running
 		 * and VDEC_1 is powered (AO_RTI_GEN_PWR_SLEEP0[3:2] == 0).
 		 * MMIO to a gated or powered-down DOS block can hang the bus,
@@ -1281,8 +1283,8 @@ static irqreturn_t vdec_isr(int irq, void *data)
 		 */
 		if (core->platform->revision != VDEC_REVISION_SM1 &&
 		    __clk_is_enabled(core->dos_clk) &&
-		    !regmap_read(core->regmap_ao, HW21_AO_RTI_GEN_PWR_SLEEP0, &sleep0) &&
-		    !(sleep0 & HW21_GEN_PWR_VDEC_1)) {
+		    !regmap_read(core->regmap_ao, ISR_AO_RTI_GEN_PWR_SLEEP0, &sleep0) &&
+		    !(sleep0 & ISR_GEN_PWR_VDEC_1)) {
 			amvdec_write_dos(core, ASSIST_MBOX1_CLR_REG, 1);
 			spurious_acked++;
 		}
@@ -1299,7 +1301,7 @@ static irqreturn_t vdec_threaded_isr(int irq, void *data)
 	struct amvdec_core *core = data;
 	struct amvdec_session *sess = READ_ONCE(core->cur_sess);
 
-	/* HW21: see vdec_isr(). The hardirq returns IRQ_HANDLED (not
+	/* see vdec_isr(). The hardirq returns IRQ_HANDLED (not
 	 * IRQ_WAKE_THREAD) when cur_sess is NULL, so this normally cannot run
 	 * with a NULL session; guard it anyway to be safe against a session
 	 * torn down between the two halves.
@@ -1393,7 +1395,7 @@ static int vdec_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return irq;
 
-	core->irq = irq;	/* HW21b */
+	core->irq = irq;
 	ret = devm_request_threaded_irq(core->dev, irq, vdec_isr,
 					vdec_threaded_isr, IRQF_ONESHOT,
 					"vdec", core);

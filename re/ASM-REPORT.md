@@ -1,4 +1,4 @@
-# HW6: AMRISC assembler, source patches and public provenance (2026-11-27)
+# AMRISC assembler, source patches and public provenance (2026-11-27)
 
 Mac-only work; the stick was not used. Everything here is a static result. Claims are marked
 **CONFIRMED** (with the evidence) or **HYPOTHESIS**. Word indices are decimal, as in `dis1.py`.
@@ -24,7 +24,7 @@ The ISA and the delay-slot rule come from `RE2-REPORT.md` §1.
    URLs and checks their sha256. An earlier note had this slightly wrong: FIRMWARE2.md says the
    CoreELEC, LineageOS and Yocto trees carry ucode **A** (`edc596f8…`), not the live blob.
 5. **Example patches** (static checks only, no stick): level_idc 4.2, `ME_SUB_REF_MV_CTL[27:24]` = 4,
-   **host-owned `ME_SUB_*`** (7 words; this lets HW3's `ovr_reg` tune all seven registers), and
+   **host-owned `ME_SUB_*`** (7 words; this lets the host-tuning `ovr_reg` tune all seven registers), and
    **heartbeat counters** in the two per-MB ISRs (8 inserted words). Each patch has a sha256 and a
    proposed stick test.
 
@@ -79,7 +79,7 @@ L1007:    ; <- jmp@34                   label (L<n> = ORIGINAL word index n)
 | `jmp`/`call`/`jmpr`/`ret` in the delay slot of `jmp`/`call`/`jmpr`/`ret` | warning (undefined) |
 | a transfer in the slot of a **conditional** branch | allowed: stock code relies on it being cancelled when the branch is taken (RE2 §1.2) |
 | **the delay slot of an original transfer or branch changed** (the word after `; @n` is no longer `; @n+1`), e.g. a line inserted between `call` and its slot | warning |
-| any non-zero word at index ≥ 4096 (`HCODEC_IMEM_DMA_COUNT` = 0x1000 words; hw3 `amvenc_loadmc` also refuses such a file) | warning |
+| any non-zero word at index ≥ 4096 (`HCODEC_IMEM_DMA_COUNT` = 0x1000 words; the host-tuning build's `amvenc_loadmc` also refuses such a file) | warning |
 | `.word` with an opcode not seen in any blob | warning |
 | branch offset out of range: imm-form conditional ±31, reg-form ±127, `jmp`/`call` ±4095 | error |
 | `.org` already passed, `.size` smaller than the code, undefined or duplicate labels, unknown SPR or LMEM names, immediates out of range | error |
@@ -147,7 +147,7 @@ heartbeat stack correctly. A GXL patch on the GXTV blob is refused (sha256). A w
 refused. Overlapping hunks (refmv4 then mesub-host, whose contexts share @636–640) are refused,
 not fuzzed.
 
-The HW4 one-word binary patch (not published) was converted with
+The one-word binary patch of the first static analysis (RE-REPORT.md; not published) was converted with
 `fwpatch.py make BLOB that.bin`. The result is `re/patches/gxl-nop-sadctl0-w2482.patch` (one hunk,
 @2482 → nop), and it reproduces that binary's sha256 `7f45ddaa…`.
 
@@ -221,7 +221,7 @@ apply stock.bin re/patches/gxl-X.patch -o gxl-X.bin`.
     GPRs in the GXL decoder ucodes (797 and 607 uses), so they are not special (HYPOTHESIS for HCODEC).
   - Neither register is used anywhere else in the encoder, and no other code reads or writes
     `HENC_SCRATCH_2`/`N` (CONFIRMED, per-word register index made by `re/tools/sprs.py`, not published). The host does not write them either
-    (CONFIRMED by grep of hw3 `kmod/`).
+    (CONFIRMED by grep of the host-tuning build's `kmod/`).
   - Read-modify-write of an SPR on consecutive words is a stock idiom (@126–128 on `VLC_STREAM_BUFF`).
   - No delay slot changed (the assembler reports none).
   - The ISRs start 3 words later. HYPOTHESIS: negligible, about 3 cycles per interrupt.
@@ -244,7 +244,7 @@ apply stock.bin re/patches/gxl-X.patch -o gxl-X.bin`.
   - Rollback as above.
 
 ### 5d. `gxl-mesub-host.patch`: let the host own `ME_SUB_*` (unlocks a tuning lever)
-- Finding (CONFIRMED static): HW3's `ovr_reg` writes happen just before `ENCODER_STATUS = cmd`
+- Finding (CONFIRMED static): The host-tuning `ovr_reg` writes happen just before `ENCODER_STATUS = cmd`
   (`vendor_encoder.inc:2351-2352`). The P-picture command handler then writes all seven `ME_SUB_*`
   registers from constants (@616–685). **Overrides of 0x1f59–0x1f5f therefore have no effect with
   the stock ucode.**
@@ -287,7 +287,7 @@ apply stock.bin re/patches/gxl-X.patch -o gxl-X.bin`.
 
 | shareable (my judgement, not legal advice) | keep private |
 |---|---|
-| `re/tools/*.py` (0BSD; `dis1.py` builds on cyrozap's 0BSD work) | every Amlogic binary: `firmware/*.bin`, the HW4 one-word binary patch (a whole patched blob), `re/dl/`, any assembled output |
+| `re/tools/*.py` (0BSD; `dis1.py` builds on cyrozap's 0BSD work) | every Amlogic binary: `firmware/*.bin`, the RE-REPORT.md one-word binary patch (a whole patched blob), `re/dl/`, any assembled output |
 | `ASM-REPORT.md`, `RE2-REPORT.md`, `RE-REPORT.md` (they quote short instruction fragments) | full listings and sources: full `dis1.py` listings, any `dis1.py --asm` output |
 | `re/patches/*.patch`: each carries 3 lines of disassembly context per hunk, about 6–50 lines | |
 | the sha256 values and pinned URLs in §4; `hcodec_regmap.txt` (from GPL kernel headers) | |

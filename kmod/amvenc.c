@@ -127,7 +127,7 @@ static struct {
 	int irq;
 	struct platform_device *pdev;
 	struct miscdevice misc;
-	struct regmap *hhi_rm;	/* HW21: HHI syscon, shares CCF's lock */
+	struct regmap *hhi_rm;	/* HHI syscon, shares CCF's lock */
 	struct mutex lock;
 	bool open;
 	bool hw_on;
@@ -145,7 +145,7 @@ static inline u32 hhi_rd(u32 reg) { return readl(g.hhi + ((reg & 0xff) << 2)); }
 static inline void hhi_wr(u32 reg, u32 val) { writel(val, g.hhi + ((reg & 0xff) << 2)); }
 
 /*
- * HW21: HHI_VDEC_CLK_CNTL (byte offset 0x1e0) is shared with the clock
+ * HHI_VDEC_CLK_CNTL (byte offset 0x1e0) is shared with the clock
  * framework: the encoder owns the HCODEC bits [26:16], CCF owns VDEC's divider
  * / gate / mux in [15:0]. The vendor macros did a non-atomic read-modify-write
  * over a private ioremap, which can lose a concurrent CCF update of the low
@@ -170,7 +170,7 @@ static inline u32 ao_rd(u32 off)
 	return v;
 }
 static inline void ao_wr(u32 off, u32 val) { regmap_write(g.ao, off, val); }
-/* HW21b: AO power/isolation fields shared with meson_vdec: update only our bits
+/* AO power/isolation fields shared with meson_vdec: update only our bits
  * under the AO syscon regmap lock, which meson_vdec's regmap_update_bits() also
  * takes.
  */
@@ -180,7 +180,7 @@ static inline void ao_rmw(u32 off, u32 mask, u32 val)
 }
 
 /*
- * HW21b: DOS_GCLK_EN0 and DOS_GEN_CTRL0 carry VDEC and HCODEC fields. Our
+ * DOS_GCLK_EN0 and DOS_GEN_CTRL0 carry VDEC and HCODEC fields. Our
  * replacement meson_vdec exports amvdec_shared_dos_lock and does its RMW of
  * those two registers under it; take the same lock here. symbol_get() is a
  * soft reference: no load-order or module dependency, and the decoder module
@@ -209,13 +209,13 @@ static void shared_dos_rmw(u32 reg, u32 mask, u32 val)
 		symbol_put(amvdec_shared_dos_lock);
 }
 
-/* HW21: Phase C shared-register snapshot. Only safe once the DOS block is
+/* Shared-register snapshot (DECODER.md phase C). Only safe once the DOS block is
  * clocked (after avc_poweron), so callers dump after the HCODEC is up. Shows
  * the four controls the VDEC decoder and HCODEC encoder share.
  */
 static unsigned int shared_dump;
 module_param(shared_dump, uint, 0644);
-MODULE_PARM_DESC(shared_dump, "HW21: dump the 4 shared DOS/AO/HHI regs at encoder start");
+MODULE_PARM_DESC(shared_dump, "dump the 4 shared DOS/AO/HHI regs at encoder start");
 static void amvenc_dump_shared(const char *when)
 {
 	if (!shared_dump)
@@ -230,8 +230,8 @@ static void amvenc_dump_shared(const char *when)
 #define READ_VREG(r)		dos_rd(r)
 #define WRITE_VREG(r, v)	dos_wr(r, v)
 #define READ_HHI_REG(r)		hhi_rd(r)
-/* HW21: only ever used for HHI_VDEC_CLK_CNTL; write the HCODEC fields atomically
- * under the CCF regmap lock and preserve everything else. HW21b: only [26:16]
+/* only ever used for HHI_VDEC_CLK_CNTL; write the HCODEC fields atomically
+ * under the CCF regmap lock and preserve everything else. Only [26:16]
  * (mux [26:25], gate [24], divider [22:16]); bits [31:27] are not ours (the
  * vendor macro wrote them 0), and [15:0] belong to CCF's VDEC_1 clock.
  */
@@ -242,7 +242,7 @@ static void amvenc_dump_shared(const char *when)
 #define WRITE_VREG_BITS(r, val, start, len) \
 	dos_wr(r, (dos_rd(r) & ~(BITS_MASK(len) << (start))) | \
 	       (((u32)(val) & BITS_MASK(len)) << (start)))
-/* HW21: via the HHI syscon regmap (only used for HHI_VDEC_CLK_CNTL) */
+/* via the HHI syscon regmap (only used for HHI_VDEC_CLK_CNTL) */
 #define WRITE_HHI_REG_BITS(r, val, start, len) \
 	hhi_clk_rmw(BITS_MASK(len) << (start), \
 		    ((u32)(val) & BITS_MASK(len)) << (start))
@@ -304,7 +304,7 @@ static uint rb_regs[] = {
 	/* RC state (RE2 R3): CBR_CTL, target accumulator, region size / last bytes */
 	HCODEC_HENC_SCRATCH_G, HCODEC_HENC_SCRATCH_H, HCODEC_HENC_SCRATCH_J,
 	HCODEC_VLC_TOTAL_BYTES,
-	/* HW7 (STICK-REPORT.md): R1 idle PC x4, R2 intr mask, heartbeat counters */
+	/* STICK-REPORT.md: R1 idle PC x4, R2 intr mask, heartbeat counters */
 	HCODEC_MPC_E, HCODEC_MPC_E, HCODEC_MPC_E, HCODEC_MPC_E,
 	HCODEC_MCPU_INTR_MSK, HCODEC_HENC_SCRATCH_2, HCODEC_HENC_SCRATCH_N,
 	HCODEC_ME_SUB_MERGE_CTL, HCODEC_ME_SUB_REF_MV_CTL, HCODEC_ME_SUB_ANY_WEIGHT_SAD,
@@ -388,7 +388,7 @@ static s32 amvenc_loadmc(const char *p, struct encode_wq_s *wq);
 #include "vendor_encoder.inc"
 
 /*
- * HW7 diagnostics (STICK-REPORT.md), read-only:
+ * Diagnostics of the stick experiments (STICK-REPORT.md), read-only:
  * fw_crc: zlib crc32 and size of the ucode file bytes loaded at the last open.
  * diag: reading it samples MPC_E 4x and MCPU_INTR_MSK live, but only while
  *   a file is open and the encoder is powered (else "off").
@@ -416,7 +416,7 @@ module_param_cb(diag, &diag_ops, NULL, 0444);
 
 /*
  * Timeout diagnostics (HARDEN.md, re/RE2-REPORT.md 2.2-2.3). The PC map is
- * for the stock GXL ucode (crc32 STOCK_FW_CRC); MPC_E counts words (HW7 R1).
+ * for the stock GXL ucode (crc32 STOCK_FW_CRC); MPC_E counts words (STICK-REPORT.md R1).
  * Ranges include the branch delay slot.
  */
 #define STOCK_FW_CRC 0xb43413d4
@@ -1078,7 +1078,7 @@ static int __init amvenc_init(void)
 		ret = PTR_ERR(g.ao);
 		goto unmap;
 	}
-	/* HW21: HHI syscon regmap for atomic HHI_VDEC_CLK_CNTL updates shared
+	/* HHI syscon regmap for atomic HHI_VDEC_CLK_CNTL updates shared
 	 * with the clock framework. Optional: fall back to the ioremap RMW.
 	 */
 	g.hhi_rm = syscon_regmap_lookup_by_compatible("amlogic,meson-gx-hhi-sysctrl");

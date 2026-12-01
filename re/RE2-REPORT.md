@@ -1,9 +1,9 @@
-# HW5: deeper static RE of the GXL AMRISC H.264 encoder ucode (2026-11-27)
+# Deeper static RE of the GXL AMRISC H.264 encoder ucode (2026-11-27)
 
 Static analysis only, no stick access. Blob: `firmware/h264_enc_mc_gxl.bin`
 (sha256 `9a2a1e62…`, 2604 non-zero words). Everything below is marked **CONFIRMED** (with the
 evidence) or **HYPOTHESIS**. "CONFIRMED" here means proven by static dataflow against an independent
-source: vendor driver/library source, or HW3's stick readback (stick log, not published). Nothing in
+source: vendor driver/library source, or the stick readback of the host-side tuning (TUNING.md; stick log, not published). Nothing in
 this report was run on the stick. Ucode word indices are decimal, as printed by `re/tools/dis1.py`.
 
 Vendor sources cited:
@@ -20,8 +20,8 @@ Vendor sources cited:
 1. **The ISA is now fully decoded at the operand level.** Every one of the 2604 words disassembles,
    including op13 (`shl` by register). The new disassembler `re/tools/dis1.py` prints mnemonics,
    register and LMEM names, labels, cross-references and a function map (its annotated listing,
-   `disasm2_gxl.txt`, is not published). Three of HW3's stick readbacks match the decoded bit-set sequences exactly.
-   Two corrections to HW4 matter. op48 is `call` and op49 is `jmp` (HW4 had them the other way
+   `disasm2_gxl.txt`, is not published). Three of the host-tuning stick readbacks match the decoded bit-set sequences exactly.
+   Two corrections to the first static analysis (RE-REPORT.md) matter. op48 is `call` and op49 is `jmp` (RE-REPORT.md had them the other way
    round). A conditional branch's delay slot **always executes**, except that a jump, call or return
    sitting in that slot is cancelled when the branch is taken.
 2. **The ucode has an MB-level rate controller, and henc never feeds it.** It switches between 16
@@ -38,7 +38,7 @@ Vendor sources cited:
    switches. Four ISRs handle VB-full, VLC MB-done, the software command interrupt and QDCT. Of the 43
    polling loops (some nested), only 2 have a timeout. §2 gives a PC → state map for timeout diagnosis, and a
    reset order that waits for LMEM DMA write responses, which the vendor reset does not.
-5. **The ucode rewrites more host registers than HW4 listed.** It rebuilds IE_CONTROL from
+5. **The ucode rewrites more host registers than RE-REPORT.md listed.** It rebuilds IE_CONTROL from
    IE_ME_MODE every picture, sets the P-picture mix bits, and loads all seven `ME_SUB_*` registers
    with hard-coded constants on every P picture. The host never writes `ME_SUB_*`, so they can only
    be tuned with ucode patches.
@@ -49,9 +49,9 @@ Vendor sources cited:
 
 ### 1.1 Word format (CONFIRMED)
 
-28-bit words, little-endian. The opcode is bits 27:22 (cyrozap; HW4 §2). Operand fields:
+28-bit words, little-endian. The opcode is bits 27:22 (cyrozap; RE-REPORT.md §2). Operand fields:
 `D=[5:0]`, `B=[11:6]`, `A=[17:12]`, plus immediates as listed below. The destination field differs
-by instruction class. This was the key error in HW4's partial table.
+by instruction class. This was the key error in RE-REPORT.md's partial table.
 
 | class | layout | evidence |
 |---|---|---|
@@ -81,7 +81,7 @@ by instruction class. This was the key error in HW4's partial table.
 
 ### 1.3 Opcode table
 
-Confidence: **H** = CONFIRMED against vendor source or HW3 readback; **M** = consistent at every
+Confidence: **H** = CONFIRMED against vendor source or host-tuning readback; **M** = consistent at every
 use but with no independent check; **L** = guess.
 
 | op | mnemonic | semantics | conf | evidence (ucode idx; vendor) |
@@ -89,9 +89,9 @@ use but with no independent check; **L** = guess.
 | 0 (word 0) | nop | | H | filler in delay slots |
 | 1 | `ei` | enable interrupts | M | 13 after mask set at boot; 41 in the delay slot of the ISR return at 40; 2285/2356 after a DMA critical section |
 | 2 | `di` | disable interrupts | M | 845 (ISR exit path), 2270/2346 before a base-level LMEM DMA |
-| 8 | `add rA,rD,rB` | add | H | 2345 table address (consistent with HW3's table→register mapping); 2045 first_mb_in_slice = y·w + x |
+| 8 | `add rA,rD,rB` | add | H | 2345 table address (consistent with the host-tuning table→register mapping); 2045 first_mb_in_slice = y·w + x |
 | 9 | `sub rA,rD,rB` | rA = rD − rB | H | 407 slice_qp_delta = QP_slice − QP_pic (QP_slice from `QDCT_Q_QUANT_I[21:16]`, vei:1698-1704); 387 `16 − log2_max_frame_num`; 1037 MB bits = total − previous |
-| 13 | `shl rA,rD,rB` | shift left by register | H | 386–390, 394–400: frame_num / poc_lsb left-aligned to 16 bits by (16 − n), then pushed with nbits = n. This is HW4's "unknown" word `0x3409289` (8×) |
+| 13 | `shl rA,rD,rB` | shift left by register | H | 386–390, 394–400: frame_num / poc_lsb left-aligned to 16 bits by (16 − n), then pushed with nbits = n. This is RE-REPORT.md's "unknown" word `0x3409289` (8×) |
 | 14 | `shr rA,rD,rB` | shift right by register | M | 2505/2521 `delta >> short_shift`; the vendor comment "CBR_SHORT_SHIFT 12 /* same as disable */" (vei:215) fits |
 | 10 / 11 / 12 | `and` / `or` / `xor` rA,rD,rB | not used in the encoder | M | GXL **decoder** ucodes (`tools/ophist.py`): AVS 143 `and` with mask 0x3f7f then `or` into `DC_SCALER`; MVC 2118 `shl; movi 0xffff; xor; and` = clear one bit; xvid 1625 `xor 0xffff; addi 1` = negate |
 | 19 / 20 / 23 | `ori` / `xori` / `sari` | not used in the encoder | M | decoders: `ori r8,r8,#128` (MVC 2201), `xori r7,r7,#1` flag toggles (xvid 2257/2283), `sari r9,r9,#1` before `mul` (real_v9 2122) |
@@ -101,16 +101,16 @@ use but with no independent check; **L** = guess.
 | 18 | `andi` | | H | 1155 `&3` then dispatch on 0/1/2; 508/522 tests IE_ME_MODE bits 5 and 6 (meanings in encoder.h:570-577) |
 | 21 | `shli` | | H | 2343 table_id << 7 (128-byte tables) |
 | 22 | `shri` | logical shift right | H | 887 `LMEM_DMA_CTRL >> 15` busy bit (bit 15 busy, as in vei:2005 for IMEM DMA); 689 `(w+15)>>4` |
-| 24 / 25 | `mtsp` / `mfsp` | write/read SPR at `[19:8]` (= HCODEC reg − 0x1000) | H | HW4 §2 |
+| 24 / 25 | `mtsp` / `mfsp` | write/read SPR at `[19:8]` (= HCODEC reg − 0x1000) | H | RE-REPORT.md §2 |
 | 26 | `movi rD,#imm16[21:6]` | load immediate, **sign-extended** | H (value) / M (sign) | the s16 clamp at 1014–1020 works only if `movi #0x8000` = −32768. Under zero extension it would store 0x8000 for every deviation ≤ 32767 and pin the RC at table 0. Sign extension also explains the `VLC_PUSH_STREAM` formats: every 16-bit short push has nbits ≥ 8 (bit 15 set, so bits 31:16 = 0xffff mark the short form), long pushes are `(n<<16)\|v` built with `movhi` (bits 31:21 = 0), and 8-bit pushes come from zero-extended `mtspi`. The MVC decoder's `movi 0xffff; movhi 0xffff` is then merely redundant |
 | 27 | `movhi rD,#imm16` | set bits 31:16 | H | 119–123: 00 00 00 01 start code as two 16-bit pushes `(16<<16)\|v`; 2361 `Q_QUANT_CONTROL = 1<<22` = quant_table_addr_update (vei:373-375) |
 | 28 | `ld rD,[rB]` / `ld rD,[MINDEXn]+` (bit21) | LMEM load, indirect | H / M | [rB]: 1200–1207 reload the top-info cache. MINDEX: 2359 sets MINDEX0=0x100c0, then 48 sequential loads 2367–2461 feed 24 `QUANT_TABLE_DATA` writes |
 | 29 | `st rD,[rB]` | LMEM store, indirect | H | 864–875 |
-| 30 / 31 | `ld`/`lds` / `st` LMEM`[imm12 17:6]` | bit20 on op30 = sign-extend | H / M (`lds`) | 2477 `ld r1,LMEM[0xf0]` → IE_WEIGHT (HW3 readback); `lds` at 2301/2501, each followed by `blt r0,#0` |
-| 32 | `mtspi spr,#imm8` | | H | HW4 |
+| 30 / 31 | `ld`/`lds` / `st` LMEM`[imm12 17:6]` | bit20 on op30 = sign-extend | H / M (`lds`) | 2477 `ld r1,LMEM[0xf0]` → IE_WEIGHT (host-tuning readback); `lds` at 2301/2501, each followed by `blt r0,#0` |
+| 32 | `mtspi spr,#imm8` | | H | RE-REPORT.md |
 | 36 | `ext rB,rD,pos,width` | rB = (rD >> pos) & mask | H | 404 `ext(QDCT_Q_QUANT_I,16,6)` = i_pic_qp (vei:1698-1704); 2291–2297 decode `H264_ENC_CBR_CTL` exactly as vei:1353-1357 packs it |
-| 37 | `ins rB[pos+:w],rD` | bit-field insert | H | 2474/2475 average QP into `V4_FORCE_SKIP_CFG[31:26]` and `[25:20]` = v4_force_q_r_intra/inter (vei:1848-1854); 2478–2481 `IE_WEIGHT = I16<<16\|I4` (HW3 readback) |
-| 38 / 39 | `bset` / `bclr` | | H | 492–499 sets QDCT_ADV_CONFIG bits 23,20,17,16,15 and 487–491 sets VLC_ADV_CONFIG bits 6,7,10. These are exactly HW3's readback deltas `0x3f6c577f→0x3fffd77f` and `0x33e→0x7fe` |
+| 37 | `ins rB[pos+:w],rD` | bit-field insert | H | 2474/2475 average QP into `V4_FORCE_SKIP_CFG[31:26]` and `[25:20]` = v4_force_q_r_intra/inter (vei:1848-1854); 2478–2481 `IE_WEIGHT = I16<<16\|I4` (host-tuning readback) |
+| 38 / 39 | `bset` / `bclr` | | H | 492–499 sets QDCT_ADV_CONFIG bits 23,20,17,16,15 and 487–491 sets VLC_ADV_CONFIG bits 6,7,10. These are exactly the host-tuning readback deltas `0x3f6c577f→0x3fffd77f` and `0x33e→0x7fe` |
 | 40 | `bz?` | taken if `(rD & imm)==0` (or `rD < imm` unsigned) | L–M | 1993 MC idle wait; the two readings differ only at 2585, where the bit-test reading makes the deferred `ME_STATUS` write dead |
 | 41 | `bne` | | H | dispatcher 95/102/105, command values from veh:418-422 |
 | 42 | `beq` | | H | main-loop dispatch 2579–2582 (1,2 → software IRQ; 3,4 → picture start) |
@@ -135,9 +135,9 @@ No other opcodes occur in the GXL, GXTV, TXL or GX encoder blobs. `dis1.py` deco
 unknown words. Only the 14 nop padding words 18–31 are unreachable from the entry points: reset,
 vectors 32/34/36/38, the ISR exit at 40, and the `jmpr` targets.
 
-### 1.4 Corrections to RE-REPORT.md (HW4)
+### 1.4 Corrections to RE-REPORT.md
 
-- op48 is `call` and op49 is `jmp`. HW4 called them jmp and jcc. Its "unconditional / conditional"
+- op48 is `call` and op49 is `jmp`. RE-REPORT.md called them jmp and jcc. Its "unconditional / conditional"
   reading of the control flow around 2569–2603 is therefore wrong.
 - Index 40 is the common **ISR exit** (`ret` with `ei` in the slot), not an error handler. The
   "guards to 40" at 1215/1229/1237 are normal ISR returns.
@@ -145,10 +145,10 @@ vectors 32/34/36/38, the ISR exit at 40, and the `jmpr` targets.
   each, vei:371-434), not 17.
 - Block 2463–2498 is the tail of `rc_load_table` (2343). It runs on **every RC table switch** (at most
   once per MB), not once per picture. The table is **not** loaded at picture start. Until the first switch, the host's `avc_prot_init` values (QUANT_TABLE, IE_WEIGHT, …) are
-  live. This is why HW3 saw the values change *during* the frame.
-- HW4 §8.3 called the region at CBR + 0x800 "hardware MB-size feedback". It is a **read-only input**
+  live. This is why the host-side tuning saw the values change *during* the frame.
+- RE-REPORT.md §8.3 called the region at CBR + 0x800 "hardware MB-size feedback". It is a **read-only input**
   of per-region targets (DMA ctrl 0xc100 is the read direction; no LMEM→DRAM DMA touches it).
-- HW4 §8.4 hypothesised that LMEM 0xf0–0xf5 hold near-zero values. HW3 disproved that: they hold
+- RE-REPORT.md §8.4 hypothesised that LMEM 0xf0–0xf5 hold near-zero values. The host-side tuning disproved that: they hold
   whatever the host wrote into the table's cost area, which for old henc was QP·0x0101.
 
 ---
@@ -248,11 +248,11 @@ functional differences:
 1. **Only the live GXL blob has the throttle.** Its QDCT ISR parks the next `QDCT_TOP_CONTROL` in
    `HENC_SCRATCH_M` (1912), and the main loop applies it once VLC has caught up (49–57,
    2574–2577). TXL, CE-GXL and CE-TXL write `QDCT_TOP_CONTROL` straight from the ISR. GXTV has the
-   throttle too: its only delta is the missing `V3_F_ZERO_CTL_1` block, as HW4 found.
+   throttle too: its only delta is the missing `V3_F_ZERO_CTL_1` block, as RE-REPORT.md found.
 2. In the I-frame top-intra feed (GXL 1228), CE-GXL and CE-TXL add a check against the 64-MB LMEM
    window and undo the counter increment when it would run past the window. HYPOTHESIS: a fix for
    feeding stale top-intra info for pictures wider than 64 MBs. It affects intra decisions, not
-   syntax: HW3 saw no decode errors.
+   syntax: the host-side tuning saw no decode errors.
 3. CE-TXL reads the slice NAL header from `HENC_SCRATCH_K` instead of the constant 0x8410
    (vei:2317, the port's fw_iface=1 path).
 
@@ -278,14 +278,14 @@ The CBR buffer is `cbr_info`, 0x2000 bytes (vei:326-329). `HENC_SCRATCH_3` = its
 
 - **16 tables × 128 bytes** at `SCRATCH_3 + id·128`. `rc_load_table` (2343) DMAs one table
   (0x40 16-bit words, ctrl 0xc0c0) to LMEM 0xc0–0xff.
-- **LMEM DMA word order (CONFIRMED via HW3's readback):** `LMEM[base + 4k + j]` ← the DRAM u16 at
+- **LMEM DMA word order (CONFIRMED via the host-tuning readback):** `LMEM[base + 4k + j]` ← the DRAM u16 at
   byte `8k + 2·(3−j)`. Each 64-bit DRAM word lands highest u16 first. The vendor's
   `ConvertTable2Risc` (vei:1167), which reverses every group of four u16, exists to undo this. With
   the table written in natural order and then converted, `LMEM[0xc0+n]` = natural u16 *n*.
-- **Exact answer to HW4 §8.3:** LMEM 0xf0–0xf5 = table u16 indices 48–53 = bytes 96–107 of the
+- **Exact answer to RE-REPORT.md §8.3:** LMEM 0xf0–0xf5 = table u16 indices 48–53 = bytes 96–107 of the
   selected table, natural order. In raw DRAM, without the conversion: `0xf0`(I4) ← bytes 102–103,
   `0xf1`(I16) ← 100–101, `0xf2`(ME) ← 98–99, `0xf3`(FZ_I4) ← 96–97, `0xf4`(FZ_I16) ← 110–111,
-  `0xf5`(FZ_ME) ← 108–109. This is exactly where henc `-T 1` puts them (`hw3:tool/henc.c:92-112`).
+  `0xf5`(FZ_ME) ← 108–109. This is exactly where henc `-T 1` puts them (`tool/henc.c:92-112` of the host-tuning build).
   The markers 0x55aa/0xaa55 (LMEM 0xf6/0xf7) are **never read** by the ucode (no access to
   0xf6/0xf7 anywhere).
 - **The 96 QP bytes** (LMEM 0xc0–0xef) go to `QUANT_TABLE_DATA` as 24 words, after
@@ -296,7 +296,7 @@ The CBR buffer is `cbr_info`, 0x2000 bytes (vei:326-329). `HENC_SCRATCH_3` = its
   each MB from the table of its chosen type. That makes per-MB QP **SAD-adaptive inside a table**.
 - **The average QP** `(I4[0] + I16[0] + 2·inter[0]) / 4` is computed from LMEM 0xc0/0xd0/0xe0 at
   2463–2472 and written into `V4_FORCE_SKIP_CFG[31:26]` and `[25:20]`. That register only stays
-  unchanged (as HW3 saw) while the tables are uniform at the host's QP.
+  unchanged (as the host-side tuning saw) while the tables are uniform at the host's QP.
 - **256 region targets** (u16, the same four-u16 order rule) at `SCRATCH_4`, DMA'd once per picture
   to LMEM 0x100–0x1ff (2275–2283, ctrl 0xc100). 256 = `TARGET_BITS_TABLE_SIZE` (gxvh:23). Units:
   bytes per MB × 256 (8.8 fixed point). The library writes `size = target<<5` bits per region-MB,
@@ -342,16 +342,16 @@ SAD offset (`qp_tbl_default`, gxv:48-53). Tables 13–15 add I4/ME/F-zero cost (
 biases them toward skip and inter. So the stock design is a **±8-QP, MB-granular CBR** that moves
 one QP step at most every 2 MBs.
 
-### 3.3 What henc does today (CONFIRMED by reading `hw3:tool/henc.c:81-130`)
+### 3.3 What henc does today (CONFIRMED by reading `tool/henc.c:81-130` of the host-tuning build)
 
 - All 16 tables are identical (QP bytes = frame QP; costs either QP·0x0101 with `-T 0` or the
   `-C` values with `-T 1`). The region-target area at +0x800 is never written, so it stays at the
   buffer's initial contents (HYPOTHESIS: zero).
 - With target 0, `acc` stays at 0x1c00 and `dev` = bytes − 28. Starting from henc's start table 8
   (`cmd[47]`), the ucode walks the table id up to 15 in about 7 × `long_mb_num` = 14 MBs. Because the tables are identical, QP and costs do not change. The host's
-  `avc_prot_init` values hold only until the first reload. That matches HW3's finding that host
+  `avc_prot_init` values hold only until the first reload. That matches the host-side tuning's finding that host
   writes to the cost registers are overwritten *during* the frame.
-- **Risk if HW3 starts using non-uniform tables without writing the targets:** every frame pegs at
+- **Risk if the host-side tuning starts using non-uniform tables without writing the targets:** every frame pegs at
   table 15 (maximum QP, maximum costs) within about 14 MBs.
 
 ### 3.4 Feedback the ucode writes back (CONFIRMED)
@@ -408,7 +408,7 @@ Full SPR read/write list with indices: produced by `re/tools/sprs.py`.
 | B | QPPICTURE (381) | 590 | 77 → LMEM 1 | – | PPS `pic_init_qp` and the base of `slice_qp_delta` |
 | C | – | – | – | – | unused |
 | D | IE_ME_MB_TYPE (383) | 705 | 411, 791 | – | copied to `IE_ME_MB_INFO` once per picture |
-| E | IE_ME_MODE (391) | 703 | 79 → LMEM 0x14 | – | bits 4:0 → `IE_CONTROL[8:4]` (IE pipeline block); bit 5 sets `IE_CONTROL` bits 10–18, bit 6 sets bits 19–21 ("disable i4x4 / i16x16", encoder.h:570-577). HW3 readback `IE_CONTROL=0x400002c2` = `0x40000202 \| 12<<4` (CONFIRMED) |
+| E | IE_ME_MODE (391) | 703 | 79 → LMEM 0x14 | – | bits 4:0 → `IE_CONTROL[8:4]` (IE pipeline block); bit 5 sets `IE_CONTROL` bits 10–18, bit 6 sets bits 19–21 ("disable i4x4 / i16x16", encoder.h:570-577). Host-tuning readback `IE_CONTROL=0x400002c2` = `0x40000202 \| 12<<4` (CONFIRMED) |
 | F | IE_REF_SEL (392) | 704 | 440, 501 | – | copied to `IE_CUR_REF_SEL` |
 | G | CBR_CTL (405) | 1353 | 2290 | – | `[31:28]` start table, `[27:24]` short_shift, `[23:16]` long_mb_num, `[15:0]` long_th |
 | H | CBR_TARGET_SIZE (410) | – | 1007 | 1010, 2258 | ucode-owned target accumulator (bytes × 256) |
@@ -434,11 +434,11 @@ weight deltas `cmd[41..43]` → host IE/ME/SAD registers only (overwritten at th
 
 | register | ucode idx | what it does |
 |---|---|---|
-| `IE_WEIGHT`, `SAD_CONTROL_0`, `ME_WEIGHT[15:0]`, `SAD_CONTROL_1[15:0]`, `V3_F_ZERO_CTL_0`, `V3_F_ZERO_CTL_1[15:0]` | 2477–2498 | from the CBR table, on every RC reload (HW3 readback) |
+| `IE_WEIGHT`, `SAD_CONTROL_0`, `ME_WEIGHT[15:0]`, `SAD_CONTROL_1[15:0]`, `V3_F_ZERO_CTL_0`, `V3_F_ZERO_CTL_1[15:0]` | 2477–2498 | from the CBR table, on every RC reload (host-tuning readback) |
 | `V4_FORCE_SKIP_CFG[31:20]` | 2473–2476 | average QP of the loaded table |
 | `QUANT_TABLE` (all 96 entries) | 2359–2462 | from the CBR table, on every reload |
 | `IE_CONTROL` | 466 (I), 528 (P) | rebuilt from scratch: `0x40000202 \| (IE_ME_MODE&0x1f)<<4 \| disable bits` |
-| `QDCT_ADV_CONFIG`, `VLC_ADV_CONFIG` | 492–499, 487–491 (P) | set the "enable in P picture" bits (HW3 readback) |
+| `QDCT_ADV_CONFIG`, `VLC_ADV_CONFIG` | 492–499, 487–491 (P) | set the "enable in P picture" bits (host-tuning readback) |
 | `SAD_CONTROL` (0xf43) | 553–563 (P) | pulses bits 0–3 |
 | `SAD_CONTROL_1[31]` | 564–568 (P) | pulse |
 | `QDCT_MB_CONTROL` | 569–596 (P) | read-modify-write of bits 0, 9, 12–13, 17–20, 23–27, 29 |
@@ -448,7 +448,7 @@ weight deltas `cmd[41..43]` → host IE/ME/SAD registers only (overwritten at th
 | `QDCT_TOP_CONTROL`, `QDCT_PIC_INFO`, `VLC_PIC_INFO`, `QDCT_MB_PAUSE_CTL`, `QDCT_TOP_BASE_MEM`, `VLC_INT_CONTROL`, `VLC_STATUS_CTRL`, `ME_START_POSITION`, `IE_ME_MB_INFO`, `IE_CUR_REF_SEL`, MC/DBLK geometry (1948–1980) | picture start | per-picture setup |
 
 Registers relevant to mode decision that the ucode **never writes**, so host values persist (agrees
-with HW4 §8.2 and HW3's readback): `ME_SAD_ENOUGH_01/23`, `ME_STEP0_CLOSE_MV`, `ME_F_SKIP_SAD/WEIGHT`,
+with RE-REPORT.md §8.2 and the host-tuning readback): `ME_SAD_ENOUGH_01/23`, `ME_STEP0_CLOSE_MV`, `ME_F_SKIP_SAD/WEIGHT`,
 `ME_MV_MERGE_CTL`, `ME_MV_WEIGHT_01/23`, `ME_SAD_RANGE_INC`, `ADV_MV_CTL0/1/2`, `ME_SKIP_LINE`,
 `V3_SKIP_CONTROL`, `V3_SKIP_WEIGHT`, `V3_L1_SKIP_MAX_SAD`, `V3_L2_SKIP_WEIGHT`, the
 `V3_IPRED_TYPE_WEIGHT_*` family, `V3_LEFT_SMALL_MAX_SAD`.
@@ -502,10 +502,10 @@ with HW4 §8.2 and HW3's readback): `ME_SAD_ENOUGH_01/23`, `ME_STEP0_CLOSE_MV`, 
 | Per-MB SAD-adaptive QP from a 32-entry table per MB type | **mechanism evidenced** (q_use_table, 3×32 tables), **indexing HYPOTHESIS** | §3.1 |
 | Per-MB info dump (bits, QP, type, SAD, modes, MVs) | **evidenced, unused** by henc | §3.4 |
 | Skip: hardware P-skip with mb_skip_run | **evidenced** | `VLC_ENC_PEND_CMD 7`; `MB_SKIP_RUN` flushed at slice end (1606–1612, 2082–2090); `V4_FORCE_SKIP_CFG` QP fields set from the table |
-| Inter partitions 16×16, 16×8, 8×16, 8×8 | **evidenced** | dump path by mb_type 1/2/3/8 (1523–1545, 2177 for 8×8 MVs); HW3 saw 62% 8×8 with MElow |
+| Inter partitions 16×16, 16×8, 8×16, 8×8 | **evidenced** | dump path by mb_type 1/2/3/8 (1523–1545, 2177 for 8×8 MVs); the host-side tuning saw 62% 8×8 with MElow |
 | Sub-8×8 (8×4, 4×8, 4×4) | **speculative** | types 5–7 exist in veh:448-450 and `ADV_MV_4x4x4_WEIGHT` exists on the host side; no ucode path singles them out |
 | I4×4 and I16×16, per-picture disable | **evidenced** | IE_ME_MODE bits 5/6 → `IE_CONTROL` bits 10–18 / 19–21 (505–528) |
-| Intra in P (hardware mix) | **evidenced** | QDCT/VLC ADV_CONFIG mix bits set per P picture (HW3 readback) |
+| Intra in P (hardware mix) | **evidenced** | QDCT/VLC ADV_CONFIG mix bits set per P picture (host-tuning readback) |
 | Forced MB type per picture | **evidenced** | `SCRATCH_D → IE_ME_MB_INFO` once per picture (no per-MB override) |
 | Intra refresh / `NON_IDR_INTRA` commands | **not supported** | only commands 1–4 are dispatched |
 | I8×8, High profile, CABAC | **not in this ucode**; hardware support **speculative/unlikely** | no 8×8-transform or CABAC syntax path. A CABAC encoder ucode exists for G12A (`ga_h264_enc_cabac.bin` in the CoreELEC packs, FIRMWARE2.md ucode C), a later SoC |
@@ -516,7 +516,7 @@ with HW4 §8.2 and HW3's readback): `ME_SAD_ENOUGH_01/23`, `ME_STEP0_CLOSE_MV`, 
 ## 6. Ranked driver and tuning ideas
 
 The ranking weighs expected effect against risk. Every stick test below is a **proposal** for after
-HW3. None was run.
+the host-side tuning. None was run.
 
 ### 0. Read-only stick checks that settle open static points (no risk, a few minutes)
 
@@ -541,7 +541,7 @@ HW3. None was run.
   or 15. Recovery: the next frame with the old flat table.
 - **Stick test:** `python3 re/tools/mkcbr.py cbr.bin --qp 30 --kbps 6000 --fps 30 --w 1920 --h 1080`,
   memcpy into `buf + info[9]` instead of henc's table fill, and write the two scratch registers
-  through the kmod's register-override hook (added in HW3). Encode the 120-frame CS:GO clip at
+  through the kmod's register-override hook (added for the host-side tuning). Encode the 120-frame CS:GO clip at
   fixed base QP 30. Compare per-frame bytes against the target (target ≈ 25 KB/frame) with and
   without the targets, and decode the per-MB QP with `mbstat.py`. Pass: the QP map varies with the
   regions and the mean |frame bytes − target| shrinks. `--flat` gives a control run in which the RC
@@ -550,7 +550,7 @@ HW3. None was run.
 ### 2. Read the per-MB dump every frame (zero risk, unlocks content-adaptive targets)
 - **What:** after each frame, parse `INFO_DUMP_START_ADDR` (already set by `avc_prot_init`) with
   the §3.4 layout: per-MB bits, QP, type and SAD.
-- **Expected:** exact per-MB bits and mode statistics without ffmpeg (HW3's `mbstat.py` becomes
+- **Expected:** exact per-MB bits and mode statistics without ffmpeg (the host-tuning `mbstat.py` becomes
   instant). Region targets from the previous frame's SAD, as the vendor does, and scene-cut
   detection from the intra share.
 - **Risk:** none (read-only). The kmod must expose the dump buffer (vendor `getbuffer`
@@ -572,10 +572,10 @@ HW3. None was run.
 
 ### 4. Per-table cost shaping for the floor (medium effect, data-only)
 - **What:** with idea 1 on, give the upper tables (high QP, chosen when the RC is short of bits)
-  higher I4/ME and F-zero costs, as the vendor does for tables 13–15 (gxv:605-617). HW3's levers
+  higher I4/ME and F-zero costs, as the vendor does for tables 13–15 (gxv:605-617). The host-tuning levers
   then act only when the bitrate is over target.
 - **Expected:** on fast motion the RC moves up and the costs push toward skip/zero residual, cutting
-  bits beyond what QP alone does. HW3 found that forcing all-inter does not lower the floor, so the
+  bits beyond what QP alone does. The host-side tuning found that forcing all-inter does not lower the floor, so the
   effect comes from F-zero/skip, not from the intra/inter balance.
 - **Risk:** low, data only. Visible blockiness on the high tables.
 - **Stick test:** idea 1's run with tables 12–15 F-zero raised by 0x200/step. Pass: bitrate at the
@@ -616,7 +616,7 @@ HW3. None was run.
   clip.
 
 ### Not worth doing
-- The HW4 §7 patch (NOP the `SAD_CONTROL_0` write at 2482): writing the CBR table cost area already
+- The RE-REPORT.md §7 patch (NOP the `SAD_CONTROL_0` write at 2482): writing the CBR table cost area already
   sets the value per table. The patch would only let the host's `avc_prot_init` value survive,
   which is no extra lever.
 
@@ -625,7 +625,7 @@ HW3. None was run.
 ## Not checked / limits
 
 - **Nothing here was run on hardware.** "CONFIRMED" means static dataflow plus an independent
-  source: vendor code, or HW3's readback of the stock ucode.
+  source: vendor code, or the host-tuning readback of the stock ucode.
 - **`movi` sign extension** is inferred from consistency (the clamp and the `VLC_PUSH_STREAM`
   formats), not observed. Check R2 in §6.0 settles it.
 - **`MPC_E` units** are assumed to be word indices, matching this listing. Check R1 settles it.
@@ -663,5 +663,5 @@ HW3. None was run.
 - `tools/mkcbr.py`: builds an RC-enabled CBR buffer and prints the `SCRATCH_G`/`SCRATCH_J` values
   (§6 idea 1). Layout self-check: emulating the LMEM DMA word order gives table 8 QP = base and
   the vendor costs at LMEM 0xf0–0xf5.
-- Superseded: `tools/dis0.py` and its listing (HW4, listing not published) are kept for history. Their op48/op49 and
+- Superseded: `tools/dis0.py` and its listing (RE-REPORT.md, listing not published) are kept for history. Their op48/op49 and
   ALU readings are wrong (§1.4).

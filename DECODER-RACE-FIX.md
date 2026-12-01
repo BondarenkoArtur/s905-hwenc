@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
-# HW21b: fixes for the HW21 review's NO-GO points, and the pass bar rerun with fail-closed gates
+# Source-change race fix: fixes for the defects found in the first decoder-stability pass, and the pass bar rerun with fail-closed gates
 
-Starts from the HW21 result and an independent review of it that found NO-GO points. Stick: the S905L stick, Linux
+Starts from the initial decoder-stability result (DECODER.md, "the first pass" below), which had the defects listed below. Stick: the S905L stick, Linux
 6.12.114-ophub, Debian ffmpeg 5.1.9, stock encoder ucode `9a2a1e62…`.
 
 Labels: **CONFIRMED** = measured on the stick or read in the exact source, with the file named. **INFERRED** =
@@ -9,22 +9,22 @@ reasoned, not measured.
 
 ## Verdict
 
-**All five NO-GO points were valid and are fixed; the pass bar now holds under a fail-closed harness, and #19 is
+**All five defect groups were real and are fixed; the pass bar now holds under a fail-closed harness, and #19 is
 root-caused and fixed rather than "pre-existing and unresolved".**
 
-- **Harness:** the HW21 decode gate was vacuous (stale framemd5 file). `gate.sh` checks fresh outputs, rc, frame
+- **Harness:** the first decoder pass's decode gate was vacuous (stale framemd5 file). `gate.sh` checks fresh outputs, rc, frame
   counts, per-frame hashes, new kernel lines, fds/refcounts and CMA return, and its selftest proves that a stale
-  file, a bad hash and a planted kernel `WARNING:` each fail a cycle. HW21's exact/mixed decode results are withdrawn.
+  file, a bad hash and a planted kernel `WARNING:` each fail a cycle. The first pass's exact/mixed decode results are withdrawn.
 - **Teardown:** stop queuing, `disable_irq` (synchronize), cancel the parser work and watchdog, then free, then clear
   `cur_sess`; the IRQ stays off until a new session is published. No lock deadlock (analysis in §2).
-- **Watchdog:** it fired on healthy finite and slow-consumer streams in HW21 (reproduced twice on the old module);
+- **Watchdog:** it fired on healthy finite and slow-consumer streams in the first pass (reproduced twice on the old module);
   the new predicate does not, and still fires on a real #19 stall (positive control).
 - **Shared registers:** `DOS_GCLK_EN0` and `DOS_GEN_CTRL0` RMWs serialized by one exported spinlock taken by the
   encoder through `symbol_get`; `DOS_GEN_CTRL0` ownership found (`[2:1]` decoder rp_sel, bit 0 encoder pulse);
   encoder AO via `regmap_update_bits`; HHI mask `26:16`. Forced interleave clean.
 - **#19:** a race in the decoder's source-change handling against capture REQBUFS/STREAMON leaves the session in
   NEEDS_RESUME forever; ffmpeg's same-format `DEC_CMD_START` does not resume it. Present in the stock driver (stock
-  2/40 in HW21). Fixed with a per-session lock and a resume rule: A/B on one binary 17/20 → 0/20 (traced), 2/40 →
+  2/40 in the first pass). Fixed with a per-session lock and a resume rule: A/B on one binary 17/20 → 0/20 (traced), 2/40 →
   0/40 (untraced); 0 stalls in every gated run after the fix.
 - **Pass bar:** exact trigger 100/100, mixed 100/100 (0 #19 in 20 early kills), short soak to file 1000/1000 clean,
   30-min soak 40,242 frames with 0 errors, timeouts, watchdog fires or flagged kernel lines.
@@ -33,22 +33,22 @@ Not changed, by decision: the stock `meson_vdec` stays the boot default (so on a
 with the stock decoder the encoder's shared DOS writes fall back to a private lock and the stock decoder's whole-word
 writes and #19 race remain. ffmpeg 5.1 still ignores the watchdog's queue error.
 
-## The review's points, one by one
+## The defects, one by one
 
-| # | review point | verdict on the point | what changed | evidence |
+| # | suspected defect | verdict | what changed | evidence |
 |---|---|---|---|---|
 | 1 | decode gate reused one stale `_hw.md5` (no `-y`, rc ignored) | **correct** | new fail-closed harness `gate.sh`; `rep.sh` kept unchanged for history | selftest, below |
 | 1a | `check()` never read dmesg; CMA "check" could not fail | **correct** | dmesg gate by timestamp; CMA gate after `drop_caches`, tolerance 8 MiB | selftest; every gate row |
 | 2 | teardown: no `synchronize_irq`, frees before clearing `cur_sess`, parser work cancelled after ctx release, plain `stopping` | **correct** | ordered teardown, IRQ held off until `cur_sess` is published, `READ_ONCE`/`WRITE_ONCE` | abnormal-teardown matrix in the mixed bar; lock analysis below |
 | 2a | NULL-session IRQ path does not clear the mailbox | **correct** | deliberate `ASSIST_MBOX1_CLR_REG` ack when the block is clocked and powered, counted | `spurious_irqs` / `spurious_acked` |
 | 2b | startup IRQ before `cur_sess` is published is dropped | **correct** | `disable_irq` around power-on, publish, `enable_irq` replays a latched edge | — |
-| 2c | HW21 set `stopping` on every `stop_streaming`, even a capture-only STREAMOFF for a resolution change | **found here, not in the review** | `stopping` only in the real teardown branch | — |
+| 2c | The first pass set `stopping` on every `stop_streaming`, even a capture-only STREAMOFF for a resolution change | **found during this fix** | `stopping` only in the real teardown branch | — |
 | 3 | watchdog aborts healthy finite streams | **correct**, and wider than reported: it also fired mid-stream behind a slow consumer | watchdog predicate (four commits) | old module false-fired twice; final module: fire control fires, EOS and slow-consumer controls do not |
 | 4 | DOS RMWs not serialized | **correct** | exported `amvdec_shared_dos_lock`, taken by the encoder through `symbol_get` | forced interleave, 306 locked RMWs, 0 fallbacks |
 | 4a | encoder AO isolation is read+write | **correct** | encoder AO sleep, isolation and power-control writes via `regmap_update_bits` | AO_ISO0 snapshots `0xc0` with the encoder running |
 | 4b | HHI mask `0xffff0000` | **correct** | `GENMASK(26,16)` | snapshots `0x03000200`/`0x03000300` |
 | 4c | `DOS_GEN_CTRL0` whole-word write unjustified | **correct** | field found: `[2:1]` = `vififo_vbuf_rp_sel` (vendor 3.14 amports `esparser.c`; also the upstream `vdec_hevc.c` comment); decoder writes only `[2:1]`, encoder pulses only bit 0, both under the shared lock | — |
-| 4d | `DOS_SW_RESET0` is not shared with HCODEC | agreed (the review's own conclusion) | none | — |
+| 4d | `DOS_SW_RESET0` is not shared with HCODEC | agreed | none | — |
 | 5 | #19 wording overstated | **correct**, and the root cause turned out to be a driver race | per-session source-change lock and resume rule, plus a `trace_src` trace | #19 section |
 | 6 | `esparser_stop` comment claims an idle wait; DMA waits time out silently | **correct** | comment corrected; timeouts counted and logged | `dma_idle_timeouts` |
 | 7 | the 30-min soak used the null muxer | **correct** | added a short soak written to a file and decoded (`shortsoak.sh`) | below |
@@ -56,12 +56,12 @@ writes and #19 race remain. ffmpeg 5.1 still ignores the watchdog's queue error.
 
 ## 1. Fail-closed harness (`gate.sh`; the stick test scripts are not published)
 
-**The review was right (CONFIRMED in my own code):** `rep.sh`'s `decode_check()` wrote `run/rep/_hw.md5` without
+**The old harness was broken (CONFIRMED in my own code):** `rep.sh`'s `decode_check()` wrote `run/rep/_hw.md5` without
 `-y` and never removed it; ffmpeg with `-nostdin` refuses to overwrite, exits 0, and the script then hashed the old
-file. So HW21's exact-100 decode column and every mixed-run decode canary (including the eight after watchdog
+file. So the first pass's exact-100 decode column and every mixed-run decode canary (including the eight after watchdog
 stalls) were not proven, and DECODER.md's claim that every post-stall canary was 120/120 bit-exact is **withdrawn**.
 
-`gate.sh` replaces `rep.sh` for the pass bar (`rep.sh` stays unchanged so HW21's logs stay reproducible). Each cycle
+`gate.sh` replaces `rep.sh` for the pass bar (`rep.sh` stays unchanged so the first pass's logs stay reproducible). Each cycle
 gets its own directory `run/gate/<tag>/cNNN/` with every ffmpeg's stderr, the dmesg slice and the outputs. A cycle
 passes only if all hold:
 
@@ -69,7 +69,7 @@ passes only if all hold:
 |---|---|
 | decode | output removed first; ffmpeg `-y`, rc 0; file present, non-empty, newer than the cycle's start marker; exactly 120 frames; 120/120 per-frame MD5s equal the software decode |
 | encode | rc 0; fresh non-empty file; decodes with 0 error lines to exactly 60 frames |
-| dmesg | no new line (selected by timestamp, so ring size does not matter) matching `Oops`, `BUG:`, `WARNING:`, `Unable to handle`, `Internal error`, `Kernel panic`, `Call trace:`, `Aborting decoding session`, `HW21 watchdog`, `amvenc: encode timeout`, `hcodec load mc timeout`, `encoder start failed`, `blocked for more than`, `alloc failed`, `rcu…stall` |
+| dmesg | no new line (selected by timestamp, so ring size does not matter) matching `Oops`, `BUG:`, `WARNING:`, `Unable to handle`, `Internal error`, `Kernel panic`, `Call trace:`, `Aborting decoding session`, `meson-vdec watchdog` (and its earlier prefix), `amvenc: encode timeout`, `hcodec load mc timeout`, `encoder start failed`, `blocked for more than`, `alloc failed`, `rcu…stall` |
 | state | no ffmpeg left, no open `/dev/video*` fd, `meson_vdec` and `amvenc_v4l2` refcount 0 |
 | CMA | after `drop_caches`, CmaFree ≥ run baseline − 8 MiB (baseline taken the same way at run start). Without the drop CmaFree moves by tens of MiB with page cache. 8 MiB is below the smallest leak that matters: the 16 MiB VIFIFO, the 28 MiB encoder buffer, or six 1.5 MiB 720p CAPTURE buffers |
 | #19 | only in a mixed cycle whose abnormal step is `early`: a failed decode whose only flagged kernel lines are the watchdog dump and the abort, with every other gate passing, is counted as STALL19 (not a pass). A watchdog line with a good decode stays a hard FAIL (a false fire). Anything else stops the run |
@@ -88,7 +88,7 @@ The selftest's first attempt itself hit a #19 stall on its reference decode and 
 
 For the mixed bar the abnormal kills are timed from the moment ffmpeg has the decoder node open (`kill_after_open`:
 early = 50 ms, mid = 0.4 s, nfrm = 1.8 s after open), not from process start: with a cold page cache ffmpeg can take
-more than 0.2 s to reach `open()`, so HW21's wall-clock "early" kill sometimes never reached the driver (CONFIRMED by
+more than 0.2 s to reach `open()`, so the first pass's wall-clock "early" kill sometimes never reached the driver (CONFIRMED by
 `trace_src`: no driver call for that session). Each mixed row records `opened=1|0`.
 
 ## 2. Teardown lifetime
@@ -109,12 +109,12 @@ Order now, in `vdec_stop_streaming()` (the teardown branch) and `vdec_poweroff()
 `vdec_close()` sets `stopping` and cancels both works **before** `v4l2_m2m_ctx_release()`, then again after (no-op
 normally). At start, the IRQ is disabled across `vdec_poweron()` (which unmasks the mailbox and starts the firmware)
 and enabled only after the session is fully set up and published in `cur_sess`, so a startup IRQ is replayed, not
-dropped. HW21 also set `stopping` on every `stop_streaming`, including a capture-only STREAMOFF during a resolution
+dropped. The first pass also set `stopping` on every `stop_streaming`, including a capture-only STREAMOFF during a resolution
 change, which would have stopped parser work for the rest of a resumed session; it is now set only in the real
 teardown branch.
 
-> HW21c: the lock analysis below is **wrong** (STREAMOFF holds `sess->lock` through `m2m_ctx->q_lock`) and the
-> `cancel_work_sync()` it defends could deadlock; reproduced and fixed in `HW21C.md`.
+> STREAMOFF deadlock fix: the lock analysis below is **wrong** (STREAMOFF holds `sess->lock` through `m2m_ctx->q_lock`) and the
+> `cancel_work_sync()` it defends could deadlock; reproduced and fixed in `DECODER-STREAMOFF-FIX.md`.
 
 **Lock analysis (SUPERSEDED, see the note above):** the vb2 queues' `->lock` is `sess->lock`, but this driver
 sets no `m2m_ctx->q_lock` and no `vdev->queue`, so `v4l2_ioctl_get_lock()` (`drivers/media/v4l2-core/v4l2-ioctl.c`)
@@ -138,7 +138,7 @@ buffers the parser has not taken, or more than 1 MiB of unconsumed VIFIFO); and,
 **more driver-owned CAPTURE buffers than the DPB** the firmware reported (`min_buf_capture`). Otherwise an expiry is
 counted as `watchdog_idle` and the watchdog re-arms. Each rule came from a control that failed on the stick:
 
-| control (`wdctl.sh`) | HW21 module | intermediate | final |
+| control (`wdctl.sh`) | first-pass module | intermediate | final |
 |---|---|---|---|
 | **EOS idle**: 60-frame clip, consumer 0.33 s/frame, input exhausted ~7 s before the last frame is taken | **false fire, twice** (`status 2 seq o/c 22/15 queued 7`), ffmpeg then spun to the cap | — | 60/60 bit-exact, **0 fires**, 2 declined expiries |
 | **slow consumer**: 26 frames at 4.2 s/frame | — | fired with `dst_ready 5` (15 of 20 buffers with the consumer) → DPB rule; then fired with `queued 5, VIFIFO 232 B, src_ready 0` (the parser count stays > 0 while the firmware waits for the next start code) → input rule | 26/26 bit-exact, **0 fires**, 31 declined expiries |
@@ -147,7 +147,7 @@ counted as `watchdog_idle` and the watchdog re-arms. Each rule came from a contr
 Also CONFIRMED: a finite 1080p HW→HW decode→encode (600 frames, 30 s) and a `realtime`-paced 720p decode (300 frames)
 ran with 0 fires and 600/600, 300/300 frames. "Disarm on EOS/drain" is implemented as "input consumed", not as
 "`should_stop` set": a drain whose input never decodes is itself the stall, and the fire control is exactly that case.
-The watchdog still only errors the queues; ffmpeg 5.1 ignores the error and spins (HW21), so it is a detector, not a
+The watchdog still only errors the queues; ffmpeg 5.1 ignores the error and spins (seen in the first pass), so it is a detector, not a
 process recovery.
 
 ## 4. Shared registers
@@ -157,8 +157,8 @@ process recovery.
   `symbol_put()` per RMW: a soft reference, so neither module depends on the other or on load order, and the decoder
   cannot unload while the encoder holds it. Why not a single owner: both drivers must change these words at their own
   power-up, and a register write cannot be delegated without a call interface between the modules, which is a wider
-  coupling than one lock. Why not a broader lock: nothing else is shared at word level (the review's own finding: "shared block, not
-  the same register"); the AO and HHI words already have a common lock in their syscon regmaps.
+  coupling than one lock. Why not a broader lock: nothing else is shared at word level (a shared block, not
+  the same register); the AO and HHI words already have a common lock in their syscon regmaps.
 - With the **stock** `meson_vdec` (no such symbol, and it writes whole words anyway) the encoder falls back to a
   private lock and counts it (`shared_dos_fallback`); that case cannot be serialized without replacing the decoder.
 - `DOS_GEN_CTRL0`: `[2:1]` is `vififo_vbuf_rp_sel` (0 = VDEC, 3 = HEVC reads the VIFIFO; vendor 3.14
@@ -179,7 +179,7 @@ one commit before the final one (which only adds the DMA-timeout counter and cor
 
 ## 5. #19: the root cause is a driver race, now fixed
 
-HW21's DECODER.md misread the stall dumps: `status 3` is `STATUS_NEEDS_RESUME`, not `RUNNING` (`enum amvdec_status` in
+The first pass (DECODER.md) misread the stall dumps: `status 3` is `STATUS_NEEDS_RESUME`, not `RUNNING` (`enum amvdec_status` in
 `vdec.h`). So in every #19 stall the firmware **had** signalled the source change; the session was waiting to be
 resumed. With `trace_src=1` the sequence of a stalled session is (CONFIRMED):
 
@@ -190,7 +190,7 @@ src_change 1280x720 dpb 10: cap 1280x720 bufs 0 streamon_cap 0 changed_format 1 
 queue_setup cap bufs 20 status 1                                                     <- REQBUFS(CAPTURE) sets changed_format = 1
 start_streaming cap status 3 changed_format 0 bufs 20                                <- IRQ thread had written 0 / NEEDS_RESUME
 DEC_CMD_START status 3 changed_format 0                                              <- ffmpeg: same resolution, so it only sends START
-HW21 watchdog: ... status 3 seq o/c 163/0 ... changed_format 0 num_dst_bufs 20
+watchdog: ... status 3 seq o/c 163/0 ... changed_format 0 num_dst_bufs 20
 ```
 
 `amvdec_src_change()` runs in the VDEC threaded IRQ with no lock; ffmpeg's `REQBUFS(CAPTURE)` and `STREAMON(CAPTURE)`
@@ -211,16 +211,16 @@ fix off at run time, for A/B on one binary.
 
 | arm | trace on (wide window) | trace off |
 |---|---|---|
-| `src_fix=0` (upstream behaviour) | **17 / 20 stalled** | **2 / 40 stalled** (the stock rate: stock driver 2/40 in HW21) |
+| `src_fix=0` (upstream behaviour) | **17 / 20 stalled** | **2 / 40 stalled** (the stock rate: stock driver 2/40 in the first pass) |
 | `src_fix=1` | **0 / 20** | **0 / 40** |
 
 With the trace on, `printk` to netconsole widens the race window, which is why the upstream arm stalls 85% of the time;
 the fix arm is unaffected. In the **stock** driver this is a pre-existing stall in the stock driver/firmware path, and
 given the trace and the A/B its root component is now resolved: it is the stock driver's source-change handling, not
-the firmware. The stock-vs-ours table from HW21 stays valid (stock 2/40, unpatched rebuild ~1/10, HW21 builds 1-3/40,
+the firmware. The stock-vs-ours table from the first pass stays valid (stock 2/40, unpatched rebuild ~1/10, first-pass builds 1-3/40,
 all statistically indistinguishable), and is now explained.
 
-## Pass bar (rerun with `gate.sh`, module `dec/meson-vdec.ko` `16da03d4…` built from the final HW21b decoder source, `amvenc_v4l2.ko` `dabd2680…` from the final HW21b encoder source; sources on the stick hash-identical to the branch)
+## Pass bar (rerun with `gate.sh`, module `dec/meson-vdec.ko` `16da03d4…` built from this fix's final decoder source, `amvenc_v4l2.ko` `dabd2680…` from this fix's final encoder source; source files checked by sha256 between the Mac and the stick before the build)
 
 | run | result | evidence |
 |---|---|---|
@@ -236,7 +236,7 @@ Statistics (Wilson 95% intervals; one device and correlated cycles, so optimisti
 - #19 A/B on one binary, `src_fix=1`: 0/20 traced + 0/40 untraced = 0/60 → ≤ **6.0%**; `src_fix=0`: 17/20 traced
   (85%, [64, 95]%) and 2/40 untraced (5%, [1.4, 16.5]%). Fisher exact, pooled 19/60 vs 0/60: p = 7×10⁻⁷; traced
   17/20 vs 0/20: p = 3×10⁻⁸. The untraced pair alone (2/40 vs 0/40) is not significant (p = 0.49); its rate matches
-  the stock driver's 2/40 from HW21.
+  the stock driver's 2/40 from the first pass.
 - #19 across every gated decode after the fix: 0 in 100 exact + 100 mixed canaries + 60 A/B fix-arm decodes + 2
   short controls.
 
@@ -260,9 +260,9 @@ directories; only the exact run's log survived. The gate now refuses an existing
   settle. `dma_idle_timeouts` stayed 0 in every run.
 - The watchdog thresholds (DPB from `min_buf_capture`, 1 MiB VIFIFO) are derived from the controls above, not from a
   specification. A stall with a nearly empty VIFIFO and no queued OUTPUT buffer is not detected by design.
-- `spurious_irqs` stayed 0 in every HW21b run: with the register-ownership fixes the encoder no longer makes VDEC raise
+- `spurious_irqs` stayed 0 in every run of this fix: with the register-ownership fixes the encoder no longer makes VDEC raise
   its mailbox, so the no-session ack path is guarded code that the bar did not exercise. The guard itself was proven
-  necessary on the unguarded build in HW21 (2/2 oopses).
+  necessary on the unguarded build in the first pass (2/2 oopses).
 - No CMA plant was run in the selftest (the three requested plants were); the CMA gate's arithmetic is visible in
   every row.
 - The interleave and watchdog controls ran on the module one commit before the final one (which adds only the
@@ -272,12 +272,12 @@ directories; only the exact run's log survived. The gate now refuses an existing
 
 | path | what |
 |---|---|
-| `dec/` | the decoder module source with every HW21 and HW21b change (each in its own commit) |
+| `dec/` | the decoder module source with every change of the first pass and of this fix (each in its own commit) |
 | `kmod/amvenc.c`, `kmod/vendor_encoder.h`, `kmod/vendor_encoder.inc`, `v4l2/amvenc_v4l2.c` | encoder side: shared DOS lock, AO `regmap_update_bits`, HHI mask |
 
 The stick test scripts named above (`gate.sh` fail-closed pass-bar harness and selftest, `ab19.sh` #19 A/B on one
 binary, `wdctl.sh` watchdog fire / non-fire controls, `interleave.sh` forced interleave of the shared registers,
-`shortsoak.sh` / `soak.sh` short soak to a file and 30-min soak, and HW21's `rep.sh`, superseded by `gate.sh`) and the
+`shortsoak.sh` / `soak.sh` short soak to a file and 30-min soak, and the first pass's `rep.sh`, superseded by `gate.sh`) and the
 run logs are not published.
 
 ## Stick rollback

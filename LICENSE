@@ -17,7 +17,7 @@ line. The licence texts are in LICENSES/. This notice is not legal advice.
                     (BayLibre and LibreELEC authors; their notices are kept)
                     with our changes.
   GPL-2.0-only      dec/Makefile, dec/Kconfig, dec/build.sh.
-  same as patched   patches/decoder-hw21.patch (dec/), patches/encoder-hw21.patch
+  same as patched   patches/decoder-stability.patch (dec/), patches/encoder-shared-registers.patch
                     (kmod/, v4l2/): each hunk is under the licence of the file it
                     changes.
   0BSD              re/tools/, firmware/fetch-and-verify.py (LICENSES/0BSD.txt).

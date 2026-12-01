@@ -1,4 +1,4 @@
-# CABAC encoder ucode on the S905L (GXL) stick: PROFILES.md test 1 (HW9, 2026-11-27)
+# CABAC encoder ucode on the S905L (GXL) stick: PROFILES.md test 1 (2026-11-27)
 
 ## Result
 
@@ -20,7 +20,7 @@ and outputs are gone. The stick did not reboot and needed no replug. Details are
 
 ## Setup (CONFIRMED)
 
-- Stick (S905L). `<workdir>/kmod/amvenc.ko` sha256 `e08f8023…` (the hw4/HW7 build;
+- Stick (S905L). `<workdir>/kmod/amvenc.ko` sha256 `e08f8023…` (the build of the static analysis and stick experiments, RE-REPORT.md and STICK-REPORT.md;
   `modinfo -p` lists `fw_name`, `fw_iface`, `rb_regs`, `rb_frame`, `fw_crc`). `<workdir>/tool/henc` sha256 `5971f810…`. Neither was changed.
 - Input: the first 30 frames of the CS:GO 1080p mezzanine as raw NV12, `c30.nv12` (sha256 `392e0e37…`). It is the first
   93,312,000 bytes of `c120.nv12`, which I regenerated on the Mac with `ffmpeg -i csgo_1080.mkv -frames:v 120 -pix_fmt nv12 -f rawvideo`.
@@ -35,7 +35,7 @@ and outputs are gone. The stick did not reboot and needed no replug. Details are
 
 - I added the TXL control because PROFILES.md says the CABAC ucode is ucode B plus about 70 words. With B working under
   `fw_iface=1` in the same session, any CABAC difference comes from those words.
-- The test script `cabac_try.sh` (not published) was changed to fit the hw4 kmod and the test plan. It reloads the module for every encode (a stuck
+- The test script `cabac_try.sh` (not published) was changed to fit that kmod and the test plan. It reloads the module for every encode (a stuck
   ucode cannot carry into the next run), adds the TXL control, uses `timeout 90`, and skips a ucode's other QP after its
   first failure. It only encodes on the stick. The decode checks, header parsing and PSNR run on the Mac (ffmpeg 8.0.1)
   on the rsynced outputs.

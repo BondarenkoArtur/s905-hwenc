@@ -1,4 +1,4 @@
-# dec/: meson_vdec replacement module (HW21)
+# dec/: meson_vdec replacement module
 
 `*.c`, `*.h`, `Makefile`, `Kconfig`, `TODO` are the stick kernel's own source of
 `drivers/staging/media/meson/vdec/`: unifreq/linux-6.12.y commit `04f592a3143caeac583bb9477ff7b8526589788a`
@@ -7,7 +7,7 @@
 BayLibre and the LibreELEC HEVC patches). Plain Linux v6.12.114 is NOT the stock module: it lacks `codec_hevc.c` and
 lists MPEG-1/2 instead of HEVC on GXL (DECODER.md, phase 1). The teardown code in `vdec.c`, `vdec_1.c` and
 `esparser_queue_all_src()` is the same in both. `UPSTREAM.sha256` has the hash of every file as fetched.
-The files here carry the HW21 fixes on top of that tree; `patches/decoder-hw21.patch` is the whole change as one diff
+The files here carry the decoder-stability fixes (DECODER.md and its two follow-up notes) on top of that tree; `patches/decoder-stability.patch` is the whole change as one diff
 against it (`sha256sum -c` of `UPSTREAM.sha256` passes only on the unpatched files).
 
 Build on the stick: `bash dec/build.sh` (needs `hosttools/modpost`, see the top README). Load by hand only after the

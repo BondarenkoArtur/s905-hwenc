@@ -10,7 +10,7 @@
  * platform device it registers is still called "amvenc_avc", so this module
  * and amvenc.ko cannot be loaded together (the second one fails).
  *
- * OUTPUT queue: NV12 (the only YUV layout hw13's envelope accepts), one plane, bytesperline = width (a multiple
+ * OUTPUT queue: NV12 (the only YUV layout the hardening envelope accepts), one plane, bytesperline = width (a multiple
  * of 32), UV right after height Y rows. Read by the encoder in place
  * (PHYSICAL_BUFF: dma-contig buffers, no copy), the same input path as
  * henc's two-slot mode. CAPTURE queue: Annex-B, SPS+PPS joined to every
@@ -19,7 +19,7 @@
  *
  * Rate control is henc's frame-level CBR (rc.h). The CBR table is filled in
  * the vendor layout with the vendor's mode costs (TUNING.md "-T 1"). The
- * HW7 register tuning stays opt-in through amvenc.c's ovr_* parameters.
+ * The STICK-REPORT.md register tuning stays opt-in through amvenc.c's ovr_* parameters.
  *
  * The V4L2 plumbing (draining with an empty LAST buffer, the CMD_STOP
  * event, 6.12 helper use) follows devkeviny/meson-gxl-codecs
@@ -90,7 +90,7 @@ static uint max_errors = 3;
 module_param(max_errors, uint, 0644);
 MODULE_PARM_DESC(max_errors, "consecutive frame failures before the stream fails with EIO");
 /*
- * amvenc.ko and amvjpeg.ko (hw16) map the same GIC SPI 45 with
+ * amvenc.ko and amvjpeg.ko (JPEG.md) map the same GIC SPI 45 with
  * irq_create_of_mapping() and no refcount, so this module refuses to load
  * and to open while either is loaded. amvjpeg lists amvenc_v4l2 in its own
  * excl_mods for the reverse.
@@ -219,7 +219,7 @@ static u32 amvl_out_size(u32 bpl, u32 h)
 
 /*
  * CAPTURE buffer: SPS/PPS plus the largest frame the encoder can make at
- * QP_FLOOR for this size (hw13's measured worst case + 25%), at most the
+ * QP_FLOOR for this size (HARDEN.md's measured worst case + 25%), at most the
  * bitstream buffer. 1.9 MiB at 720p, 4.4 MiB at 1080p instead of 8 MiB.
  * A larger frame cannot leave the hardware (the QP floor holds it under the
  * table); if one did, the frame fails like a timeout.
@@ -355,7 +355,7 @@ static int amvl_start_hw(struct amvl_ctx *ctx)
 		return r;
 	}
 	g.hw_on = true;
-	amvenc_dump_shared("after encoder poweron");	/* HW21 Phase C */
+	amvenc_dump_shared("after encoder poweron");	/* DECODER.md phase C */
 
 	cmd[2] = v4l2_ctrl_g_ctrl(ctx->qp_i);
 	if (convert_request(wq, cmd))
@@ -397,7 +397,7 @@ static void amvl_fill_cbr(u8 *cbr, int qp)
 }
 
 /*
- * hw13's per-frame envelope (HARDEN.md), before the hardware starts.
+ * The hardening build's per-frame envelope (HARDEN.md), before the hardware starts.
  * port_check_request() refuses a PHYSICAL_BUFF input outside amvenc.c's own
  * buffer, which a vb2 OUTPUT buffer always is. So it is asked about the same
  * request as LOCAL_BUFF, which runs its format check and its QP floor check
@@ -503,7 +503,7 @@ static long amvl_encode(struct amvl_ctx *ctx, struct vb2_buffer *vb, int slot, b
 	/*
 	 * meson_vdec rewrites DOS_GCLK_EN0 as a whole, which clears the
 	 * HCODEC gates (devkeviny README); re-assert them, as avc_k_frame()
-	 * there does. Idempotent. HW21b: under the DOS lock shared with our
+	 * there does. Idempotent. Under the DOS lock shared with our
 	 * meson_vdec (stock meson_vdec still rewrites the word unserialized).
 	 */
 	shared_dos_rmw(DOS_GCLK_EN0, 0x7fff << 12, 0x7fff << 12);

@@ -18,8 +18,10 @@ This was tested under these conditions:
 - A public internet upload such as Twitch or YouTube was not tested.
 
 One defect showed up. The stream's timestamps run 10 ppm short: by the end of the hour the media clock is 35.7 ms
-behind the frame count. Decoders do not mind (zero errors), but a strict ingest might. The cause is INFERRED to be
-the timestamps that ffmpeg generates on the stick (see "What went wrong").
+behind the frame count. Decoders do not mind (zero errors), but a strict ingest might. The cause is ffmpeg 5.1's
+timestamp arithmetic for a raw H.264 input in stream copy, and it is fixed by giving ffmpeg the input option `-r 30`
+instead of `-framerate 30` (STREAM-TIMESTAMPS.md; "What went wrong", item 2). CONFIRMED on the stick in a later
+60-minute run with that one change.
 
 ## Settings (frozen before the first run)
 
@@ -45,6 +47,9 @@ sudo tool/henc -W 1280 -H 720 -i clip.nv12 -L 100000 -n 108000 -o - \
   | ffmpeg -hide_banner -v warning -probesize 32768 -analyzeduration 0 -f h264 -framerate 30 -i - -c copy \
      -f flv '<rtmp-url>' 2> ffmpeg.err
 ```
+
+This is the command that ran. For a new stream, use `-r 30` in place of `-framerate 30`; that removes the
+timestamp drift described under "What went wrong" (STREAM-TIMESTAMPS.md).
 
 The reader (a script, not published) runs `ffmpeg -rw_timeout 15000000 -i <rtmp-url>
 -c copy -copyts -flush_packets 1 -f flv pipe:1` and parses the output tag by tag. It logs each tag's arrival time
@@ -86,7 +91,7 @@ All CONFIRMED. ctl1 ran with the default ffmpeg probe; see "What went wrong".
 | full decode | `ffmpeg -i … -f null -`: recording 107,999 frames decoded, reader 107,880 (`ffprobe -count_frames`). 0 decoder messages. 667 `non monotonically increasing dts` messages from the null muxer come from the timestamp defect below |
 | keyframes | recording: 1,800 IDRs, spacing always 60 packets (ffprobe flags). reader: 1,798, spacing 60, and the keyframe flag sits on exactly henc's IDRs |
 | bitrate at the reader | average 6,000 kbit/s. 1-s windows 5,469-6,562 (median 5,989). 10-s windows 5,963-6,029 (median 6,008). No window over 9,000 |
-| timestamps | FLV timestamps alternate 33/34 ms. Over the run they fall behind frame/30 by 1/3 ms per 1,000 frames: −35.67 ms at the end. This equals round(n × 33.333 ms) |
+| timestamps | FLV timestamps alternate 33/34 ms. Over the run they fall behind frame/30 by 1/3 ms per 1,000 frames: −35.67 ms at the end. This equals round(n × 33.333 ms). Fixed later with input `-r 30` ("What went wrong", item 2) |
 | arrival drift (reader's wall clock vs the ideal 30 fps schedule) | after the reader's start-up burst: −84 to +103 ms around the reference, median −58 ms, last 60 s −63 ms. Frames 420..107,999 arrived in 3,585.935 s for 3,585.967 s of frame time (−9 ppm). No growing lag |
 | largest arrival gap | 180 ms (frame 34,714), then 168 and 160 ms. Never long enough to show at the reader as a stall |
 | reconnects / server errors | publisher: one RTMP session for the whole hour. Reader: one session. MediaMTX logged no ERR or WAR in the run window (the one ERR is ctl1's) |
@@ -121,14 +126,17 @@ This is expected and allowed under CBR (REPORT.md). VMAF 96.20 (frames 1,800-2,3
    so all 9,000 frames still arrived. Fixed with `-probesize 32768 -analyzeduration 0`. That is
    safe with `-X`'s VUI timing: on the Mac a 60-frame stream kept exact 33/34 ms timestamps and decoded cleanly.
    ctl2, run60 and hs3 had no recorder reset and one segment each. CONFIRMED.
-2. **Timestamps 10 ppm short.** The FLV timestamps equal round(n × 33.333 ms) instead of n × 33.3333 ms, so they
-   lose 35.7 ms per hour against the frame count and the wall clock. CONFIRMED by the numbers. INFERRED cause: the
-   stick's ffmpeg generates timestamps for the raw H.264 input (its `Timestamps are unset in a packet` warning) by
-   adding a 1/30 s duration rounded to 33,333 µs. MediaMTX keeps millisecond timestamps: the recording's 90 kHz pts
-   steps by 2,970/3,060, which is 33/34 ms. Effect: the null muxer reports duplicate dts after about 49,400 frames,
-   when the error passes half a frame (667 messages). The decoder reports nothing. Untested fixes: a timestamp
-   bitstream filter on the stick (`-bsf:v setts=pts=N/(30*TB):dts=N/(30*TB)`), or a container with timestamps from
-   henc. This was not tried here because the run was frozen.
+2. **Timestamps 10 ppm short (fixed afterwards).** The FLV timestamps equal round(n × 33.333 ms) instead of
+   n × 33.3333 ms, so they lose 35.7 ms per hour against the frame count and the wall clock. CONFIRMED by the
+   numbers. Cause, CONFIRMED in the ffmpeg 5.1.9 source and reproduced on the stick (STREAM-TIMESTAMPS.md): the raw
+   H.264 demuxer gives packets no timestamps, and in stream copy ffmpeg then advances each frame's timestamp by
+   1,000,000 / 30 µs in integer arithmetic, 33,333 µs. MediaMTX keeps millisecond timestamps: the recording's 90 kHz
+   pts steps by 2,970/3,060, which is 33/34 ms. Effect: the null muxer reports duplicate dts after about 49,400
+   frames, when the error passes half a frame (667 messages). The decoder reports nothing.
+   **Fix:** input `-r 30` instead of `-framerate 30`. ffmpeg then computes each timestamp from the frame count. In
+   10-minute and 60-minute runs on the stick every FLV timestamp equalled round(n × 1000/30) ms, with no slope.
+   The `setts` bitstream filter suggested here before does not work as written on ffmpeg 5.1 (its timestamps come
+   out 1,200 times too large); with an explicit `time_base=1/1000` it also works. Both are in STREAM-TIMESTAMPS.md.
 3. **The reader always joins at frame 120.** It loses the first 4 s in every run. The server recording covers those
    frames, so the accounting uses both artifacts. Mapping reader frames by timestamp also broke after about 48,500
    frames because of item 2. The analysis now places frames by their size sequence and checks every one.

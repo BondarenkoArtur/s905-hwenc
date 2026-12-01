@@ -53,13 +53,13 @@
 #define SEARCH_PATTERN_LEN	512
 #define VP9_HEADER_SIZE		16
 
-/* HW21c: worker passes that found a teardown had run while they waited for
+/* worker passes that found a teardown had run while they waited for
  * sess->lock (the window that deadlocked before); evidence for the stress test.
  * shortcut: unlocked counter, approximate under concurrent sessions; fine for a test count.
  */
 static unsigned int stale_passes;
 module_param(stale_passes, uint, 0444);
-MODULE_PARM_DESC(stale_passes, "HW21c: parser passes that saw a teardown after waiting for sess->lock (read-only)");
+MODULE_PARM_DESC(stale_passes, "parser passes that saw a teardown after waiting for sess->lock (read-only)");
 
 static DECLARE_WAIT_QUEUE_HEAD(wq);
 static int search_done;
@@ -392,15 +392,16 @@ void esparser_queue_all_src(struct work_struct *work)
 	struct amvdec_session *sess =
 		container_of(work, struct amvdec_session, esparser_queue_work);
 
-	if (READ_ONCE(sess->stopping))	/* HW21b: teardown in progress */
+	if (READ_ONCE(sess->stopping))	/* teardown in progress */
 		return;
 
 	mutex_lock(&sess->lock);
 	/*
-	 * HW21c: teardown runs under sess->lock and no longer waits for this
-	 * worker (that wait deadlocked against a worker sleeping here), so
-	 * re-check under the lock: if a teardown ran while this pass slept on
-	 * the mutex, the VIFIFO and codec state may be gone.
+	 * Since the STREAMOFF deadlock fix, teardown runs under sess->lock
+	 * and no longer waits for this worker (that wait deadlocked against a
+	 * worker sleeping here), so re-check under the lock: if a teardown ran
+	 * while this pass slept on the mutex, the VIFIFO and codec state may
+	 * be gone.
 	 */
 	if (READ_ONCE(sess->stopping)) {
 		mutex_unlock(&sess->lock);
@@ -418,13 +419,13 @@ void esparser_queue_all_src(struct work_struct *work)
 }
 
 /*
- * HW21: quiesce the parser on teardown. Upstream never stops the ESPARSER, so a
+ * quiesce the parser on teardown. Upstream never stops the ESPARSER, so a
  * session torn down mid-fetch leaves the fetch/search engine running while VDEC
  * is reset and powered off. Stop the fetch, disable the parser IRQ, sleep 2-3 ms
  * for an in-flight fetch to settle, then clear control and status.
- * HW21b: this does NOT read a busy/idle bit (none is documented for this block
- * in the sources at hand), it only sleeps. It is hygiene, not the HW20 #19 fix:
- * #19 is the source-change race fixed in amvdec_src_change() (HW21B.md).
+ * This does NOT read a busy/idle bit (none is documented for this block
+ * in the sources at hand), it only sleeps. It is hygiene, not the soak #19 fix:
+ * #19 is the source-change race fixed in amvdec_src_change() (DECODER-RACE-FIX.md).
  */
 void esparser_stop(struct amvdec_core *core)
 {

@@ -96,7 +96,7 @@ static void vdec_hevc_conf_esparser(struct amvdec_session *sess)
 	struct amvdec_core *core = sess->core;
 
 	/* set vififo_vbuf_rp_sel=>vdec_hevc */
-	/* HW21b: only [2:1], under the lock shared with the HCODEC encoder */
+	/* only [2:1], under the lock shared with the HCODEC encoder */
 	amvdec_shared_dos_rmw(core, DOS_GEN_CTRL0, GENMASK(2, 1), 3 << 1);
 	amvdec_write_dos(core, HEVC_STREAM_CONTROL,
 			 amvdec_read_dos(core, HEVC_STREAM_CONTROL) | BIT(3));

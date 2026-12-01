@@ -90,13 +90,13 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
  */
 void amvdec_abort(struct amvdec_session *sess);
 
-/* HW21b: RMW of a DOS register shared with the HCODEC encoder, under
+/* RMW of a DOS register shared with the HCODEC encoder, under
  * amvdec_shared_dos_lock (DOS_GCLK_EN0, DOS_GEN_CTRL0 only)
  */
 void amvdec_shared_dos_rmw(struct amvdec_core *core, u32 reg, u32 mask, u32 val);
 
-/* HW21b: trace source changes and capture-queue setup (param trace_src) */
-extern bool hw21_trace_src;
-/* HW21b: src_lock + resume fix for HW20 #19 (param src_fix, A/B only) */
-extern bool hw21_src_fix;
+/* trace source changes and capture-queue setup (param trace_src) */
+extern bool amvdec_trace_src;
+/* src_lock + resume fix for soak #19 (param src_fix, A/B only) */
+extern bool amvdec_src_fix;
 #endif

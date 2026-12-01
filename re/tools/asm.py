@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-# AMRISC (Amlogic HCODEC MCPU) assembler (HW6). Input: the source format that
+# AMRISC (Amlogic HCODEC MCPU) assembler (ASM-REPORT.md). Input: the source format that
 # `dis1.py --asm` writes (also accepts the plain dis1.py listing). Output: a raw
 # little-endian blob of 32-bit words (28 bits used), as loaded by amvenc.
 #

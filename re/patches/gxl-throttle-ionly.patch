@@ -4,7 +4,7 @@
 # Source-sha256: 0bd1ae5d0b3c5ff327c7f1dea9060283bbd8967c4bf7368417b90e11bee16f79
 # Result-sha256: 956499a87c0f5884188ca01146d1f5d2f5622974cbc4d2db4015a1abcc6bce4a
 # Result-words-used: 2617 of 4096
-# Description: HW15 Throttle on IDR pictures only (stock invariant, fast path as fast1). P pictures apply the QDCT
+# Description: Throttle on IDR pictures only (stock invariant, fast path as fast1). P pictures apply the QDCT
 # Description: command straight from the ISR, as ucode A. r21 (unused in stock) = 1 at IDR start @416, 0 at P start @796.
 --- a/h264_enc_mc_gxl.s
 +++ b/h264_enc_mc_gxl.s
@@ -12,7 +12,7 @@
          nop                                      ; @414
          movi    r6, #L1045                       ; @415
          movi    r7, #L1855                       ; @416
-+        movi    r21, #1                          ; hw15: IDR picture: throttle on
++        movi    r21, #1                          ; IDR picture: throttle on
          mtspi   VLC_INT_CONTROL, #0x0f           ; @417
          mfsp    r8, VLC_STATUS_CTRL              ; @418
          bset    r8, r8, #0                       ; @419
@@ -20,7 +20,7 @@
          nop                                      ; @794
          movi    r6, #L1389                       ; @795
          movi    r7, #L1855                       ; @796
-+        movi    r21, #0                          ; hw15: P picture: throttle off
++        movi    r21, #0                          ; P picture: throttle off
          mtspi   VLC_INT_CONTROL, #0x0f           ; @797
          movi    r8, #0x0000                      ; @798
          movhi   r8, #0x0011                      ; @799
@@ -28,16 +28,16 @@
          st      r8, LMEM[0x010=qdct_slice_mb_cnt] ; @1910
  L1911:    ; <- beq@1901, bne@1903
          bset    r10, r10, #31                    ; @1911
-+        beq     r21, #0, Lthr_go                 ; hw15: P picture (r21=0): no throttle
++        beq     r21, #0, Lthr_go                 ; P picture (r21=0): no throttle
 +        nop
-+        ext     r8, r10, 8, 12                   ; hw15: next QDCT mb x (as @49)
++        ext     r8, r10, 8, 12                   ; next QDCT mb x (as @49)
 +        mfsp    r9, VLC_MB_INFO
-+        ext     r9, r9, 4, 12                    ; hw15: VLC mb x (as @50)
-+        addi    r9, r9, #1                       ; hw15: allowed lead (stock @51: 1)
-+        bgt     r8, r9, Lthr_defer               ; hw15: too far ahead: defer, as stock
++        ext     r9, r9, 4, 12                    ; VLC mb x (as @50)
++        addi    r9, r9, #1                       ; allowed lead (stock @51: 1)
++        bgt     r8, r9, Lthr_defer               ; too far ahead: defer, as stock
 +        nop
 +Lthr_go:
-+        mtsp    QDCT_TOP_CONTROL, r10            ; hw15: apply now from the ISR
++        mtsp    QDCT_TOP_CONTROL, r10            ; apply now from the ISR
 +        jmp     L1913
 +        nop
 +Lthr_defer:

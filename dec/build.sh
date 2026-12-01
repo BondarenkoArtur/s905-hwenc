@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# HW21: build this directory as one out-of-tree meson-vdec.ko against the
+# Build this directory as one out-of-tree meson-vdec.ko against the
 # running kernel's headers. The upstream Makefile is unchanged and keys on
 # CONFIG_VIDEO_MESON_VDEC, so it is set to m here. gcc-wrap and the rebuilt
 # modpost are the repo's usual host-tool workarounds (README.md).

@@ -316,7 +316,7 @@ def stream_chart():
     bb = [(t, lo, None, hi) for t, lo, hi in series(rows, 'bitrate_1s_kbps', 't_s', 'min', 'max')]
     b10 = series(rows, 'bitrate_10s_kbps', 't_s', 'value')
     lag = series(rows, 'lag_max_ms', 't_s', 'value')
-    s = Svg(760, 400, '60-minute 720p30 stream: bitrate at the receiving side and encoder lag')
+    s = Svg(760, 400, '60-minute 720p30 stream: bitrate at the RTMP reader and encoder lag')
     s.text(12, 24, '60-minute 720p30 CBR 6000 stream', 'ti')
     xr, xt = (0, 61), lin_ticks(0, 60, 6)
     p = Panel(s, 70, 46, 650, 160, xr, (5000, 7000))
